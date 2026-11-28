@@ -20,6 +20,10 @@ import {PoseidonT5} from "poseidon-solidity/PoseidonT5.sol";
 ///      LeanIMT, Poseidon nodes), whose depth grows with the number of leaves. The tree
 ///      also rejects duplicate commitments. The contract keeps every root the tree has
 ///      had, so that a proof can refer to any of them.
+///      The owner of a note created by a private transfer learns its amount and nonce
+///      from an encrypted note (88 bytes, encrypted off-chain for the recipient) published
+///      in `NoteCreated`. Its hash is a public input of the proof, which binds it to the
+///      transfer. Shields stay public: `Shielded` publishes the note in clear.
 ///      Spending functions take the proof's public inputs and a "proof". For now, the
 ///      proof is a struct holding the private inputs in clear, and the contract checks
 ///      it by redoing the computations of the future circuit (`_verify...` functions).
@@ -42,9 +46,9 @@ contract ShieldedPool {
     /// @notice A note, to create or to spend
     /// @param pk Public key of the owner
     /// @param amount Amount of the note (0 is allowed, except for a shield)
-    /// @param nonce Random nonce, makes the commitment unique. It will also make the
-    ///              commitment hiding once notes are encrypted: for now `NoteCreated`
-    ///              publishes the nonce, so the commitment hides nothing
+    /// @param nonce Random nonce, makes the commitment unique and hiding. For now the
+    ///              proof is in clear, so a transfer's output nonces are still visible
+    ///              in the transaction
     struct Note {
         uint256 pk;
         uint256 amount;
@@ -86,6 +90,11 @@ contract ShieldedPool {
     /// @notice Domain separation tag for nullifiers
     uint256 public constant DS_NF = 3;
 
+    /// @notice Size in bytes of an encrypted note: ephemeral public key (32) + encrypted
+    ///         amount and nonce (8 + 32) + authentication tag (16). All encrypted notes
+    ///         have the same size, so that their size reveals nothing
+    uint256 public constant ENCRYPTED_NOTE_SIZE = 88;
+
     /// @notice Largest depth the Merkle tree may reach. The circuits prove membership
     ///         for trees up to this depth, so the tree must never grow deeper: a note
     ///         beyond it could never be spent
@@ -112,16 +121,9 @@ contract ShieldedPool {
     /// @notice Emitted when a note is created
     /// @param commitment Commitment of the new note
     /// @param leafIndex Position of the commitment in the Merkle tree
-    /// @param pk Public key of the owner of the new note
-    /// @param amount Amount of the new note
-    /// @param nonce Nonce of the new note
-    event NoteCreated(
-        uint256 indexed commitment,
-        uint256 leafIndex,
-        uint256 indexed pk,
-        uint256 amount,
-        uint256 nonce
-    );
+    /// @param encryptedNote The note's amount and nonce, encrypted for its owner (empty
+    ///        for a shield, whose note is public in `Shielded`)
+    event NoteCreated(uint256 indexed commitment, uint256 leafIndex, bytes encryptedNote);
 
     /// @notice Emitted when a note is spent
     /// @param nullifier Nullifier of the spent note
@@ -171,6 +173,8 @@ contract ShieldedPool {
     error InvalidProof();
     /// @notice A private transfer must create exactly two notes
     error InvalidOutputCount();
+    /// @notice An encrypted note is not ENCRYPTED_NOTE_SIZE bytes long
+    error InvalidEncryptedNote();
     /// @notice The Merkle tree cannot hold more notes (MAX_LEAVES reached)
     error TreeFull();
     /// @notice The pool did not receive exactly the shielded amount (e.g. fee-on-transfer token)
@@ -197,7 +201,7 @@ contract ShieldedPool {
         // 2. State changes
         uint256 leafIndex = _tree.size;
         _recordRoot(_tree._insert(commitment));
-        _emitNoteCreated(commitment, leafIndex, note);
+        emit NoteCreated(commitment, leafIndex, "");
 
         // 3. Transfer, then check that the pool received exactly `note.amount`
         uint256 balanceBefore = TOKEN.balanceOf(address(this));
@@ -216,18 +220,29 @@ contract ShieldedPool {
     /// @param inputNullifiers Nullifiers of the two notes to spend (public inputs)
     /// @param outputCommitments Commitments of the two notes to create (public inputs).
     ///        A dynamic array, so that both can be inserted in the tree at once
+    /// @param encryptedNotes The two output notes, encrypted for their owners. Their hash
+    ///        is a public input of the proof
     /// @param proof Proof that the transfer is valid (private inputs in clear for now)
     function privateTransfer(
         uint256[2] calldata inputNullifiers,
         uint256[] calldata outputCommitments,
+        bytes[2] calldata encryptedNotes,
         PrivateTransferProof calldata proof
     ) external {
         // 1. Checks on the public inputs
         _checkInputNullifiers(inputNullifiers);
         _checkOutputCommitments(outputCommitments);
+        for (uint256 i = 0; i < 2; ++i) {
+            if (encryptedNotes[i].length != ENCRYPTED_NOTE_SIZE) revert InvalidEncryptedNote();
+        }
 
         // 2. Check the proof
-        _verifyPrivateTransfer(inputNullifiers, outputCommitments, proof);
+        _verifyPrivateTransfer(
+            inputNullifiers,
+            outputCommitments,
+            hashEncryptedNotes(encryptedNotes[0], encryptedNotes[1]),
+            proof
+        );
 
         // 3. State changes
         for (uint256 i = 0; i < 2; ++i) {
@@ -235,9 +250,8 @@ contract ShieldedPool {
         }
         uint256 firstLeafIndex = _tree.size;
         _recordRoot(_tree._insertMany(outputCommitments));
-        // For now the output notes are published in clear (they will be encrypted)
-        _emitNoteCreated(outputCommitments[0], firstLeafIndex, proof.outputs[0]);
-        _emitNoteCreated(outputCommitments[1], firstLeafIndex + 1, proof.outputs[1]);
+        emit NoteCreated(outputCommitments[0], firstLeafIndex, encryptedNotes[0]);
+        emit NoteCreated(outputCommitments[1], firstLeafIndex + 1, encryptedNotes[1]);
     }
 
     /// @notice Spends a note and sends its whole amount to `receiver`
@@ -282,6 +296,20 @@ contract ShieldedPool {
     /// @return The root
     function currentRoot() external view returns (uint256) {
         return _tree._root();
+    }
+
+    /// @notice Returns the hash of a transfer's two encrypted notes, as a field element:
+    ///         keccak256(encryptedNote0 || encryptedNote1) mod FIELD_SIZE
+    /// @dev Keccak is used because the circuit never recomputes it: being a public input
+    ///      of the proof is enough to bind the encrypted notes to the transfer
+    /// @param encryptedNote0 Encrypted note of the first output
+    /// @param encryptedNote1 Encrypted note of the second output
+    /// @return The hash, smaller than FIELD_SIZE
+    function hashEncryptedNotes(
+        bytes calldata encryptedNote0,
+        bytes calldata encryptedNote1
+    ) public pure returns (uint256) {
+        return uint256(keccak256(bytes.concat(encryptedNote0, encryptedNote1))) % FIELD_SIZE;
     }
 
     /// @notice Returns the public key of a secret key: pk = Poseidon(DS_SK, sk)
@@ -369,12 +397,17 @@ contract ShieldedPool {
     }
 
     /// @notice Checks a private transfer proof: what the circuit will prove
+    /// @dev `encryptedNotesHash` is a public input that the circuit does not use: a real
+    ///      proof binds it anyway, so that nobody can swap the encrypted notes of a
+    ///      pending transfer. A proof in clear cannot bind anything, so it is unused here
     /// @param inputNullifiers Public inputs: nullifiers of the notes to spend
     /// @param outputCommitments Public inputs: commitments of the notes to create
+    /// @param encryptedNotesHash Public input: hash of the two encrypted notes
     /// @param proof Private inputs, in clear for now
     function _verifyPrivateTransfer(
         uint256[2] calldata inputNullifiers,
         uint256[] calldata outputCommitments,
+        uint256 encryptedNotesHash,
         PrivateTransferProof calldata proof
     ) private view {
         for (uint256 i = 0; i < 2; ++i) {
@@ -428,14 +461,6 @@ contract ShieldedPool {
     /// @param root The new root
     function _recordRoot(uint256 root) private {
         knownRoots[root] = true;
-    }
-
-    /// @notice Emits the event of a note inserted at `leafIndex` in the Merkle tree
-    /// @param commitment Commitment of the note
-    /// @param leafIndex Position of the commitment in the Merkle tree
-    /// @param note The note
-    function _emitNoteCreated(uint256 commitment, uint256 leafIndex, Note calldata note) private {
-        emit NoteCreated(commitment, leafIndex, note.pk, note.amount, note.nonce);
     }
 
     /// @notice Marks a note as spent by revealing its nullifier
