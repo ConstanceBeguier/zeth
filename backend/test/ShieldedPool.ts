@@ -7,9 +7,10 @@ import type {
   ShieldedPool,
 } from "../types/ethers-contracts/index.js";
 
-const { ethers } = await network.create();
+const { ethers, networkHelpers } = await network.create();
 
 const MAX_AMOUNT = 2n ** 64n - 1n;
+const MAX_LEAVES = 2n ** 20n;
 const FIELD_SIZE =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 
@@ -186,7 +187,7 @@ describe("ShieldedPool", function () {
 
       await expect(tx)
         .to.emit(pool, "NoteCreated")
-        .withArgs(commitment, bobPk, 100n, 1n)
+        .withArgs(commitment, 0n, bobPk, 100n, 1n)
         .and.to.emit(pool, "Shielded")
         .withArgs(alice.address, bobPk, 100n, 1n);
       await expect(tx).to.changeTokenBalances(
@@ -264,6 +265,79 @@ describe("ShieldedPool", function () {
     });
   });
 
+  describe("Merkle tree", function () {
+    // The tree size is the first field of the first state variable of the pool
+    // (the LeanIMT data), so it is stored at slot 0. Tests write it directly to
+    // simulate a full tree: inserting a million notes would take far too long.
+    async function setTreeSize(size: bigint) {
+      await networkHelpers.setStorageAt(await pool.getAddress(), 0n, size);
+    }
+
+    it("Should start with an empty tree", async function () {
+      expect(await pool.currentRoot()).to.equal(0n);
+    });
+
+    it("Should insert notes at consecutive leaf indexes and record every root", async function () {
+      const notes = [
+        { pk: alicePk, amount: 10n, nonce: 1n },
+        { pk: alicePk, amount: 20n, nonce: 2n },
+      ];
+      const roots: bigint[] = [];
+
+      for (const [index, note] of notes.entries()) {
+        await expect(pool.shield(note))
+          .to.emit(pool, "NoteCreated")
+          .withArgs(
+            await commitmentOf(note),
+            BigInt(index),
+            note.pk,
+            note.amount,
+            note.nonce,
+          );
+        roots.push(await pool.currentRoot());
+      }
+
+      expect(roots[0]).to.not.equal(0n);
+      expect(roots[1]).to.not.equal(roots[0]);
+      for (const root of roots) {
+        expect(await pool.knownRoots(root)).to.equal(true);
+      }
+    });
+
+    it("Should not know a root the tree never had", async function () {
+      await pool.shield({ pk: alicePk, amount: 10n, nonce: 1n });
+
+      expect(await pool.knownRoots(123n)).to.equal(false);
+    });
+
+    it("Should reject a shield when the tree is full", async function () {
+      await setTreeSize(MAX_LEAVES);
+
+      await expect(
+        pool.shield({ pk: alicePk, amount: 10n, nonce: 1n }),
+      ).to.be.revertedWithCustomError(pool, "TreeFull");
+    });
+
+    it("Should reject a private transfer without room for two notes", async function () {
+      const aliceNotes: [Note, Note] = [
+        { pk: alicePk, amount: 60n, nonce: 1n },
+        { pk: alicePk, amount: 40n, nonce: 2n },
+      ];
+      for (const note of aliceNotes) {
+        await pool.shield(note);
+      }
+      // Only one free leaf left
+      await setTreeSize(MAX_LEAVES - 1n);
+
+      await expect(
+        transfer(aliceNotes, [
+          { pk: bobPk, amount: 100n, nonce: 3n },
+          { pk: bobPk, amount: 0n, nonce: 4n },
+        ]),
+      ).to.be.revertedWithCustomError(pool, "TreeFull");
+    });
+  });
+
   describe("privateTransfer", function () {
     // Alice owns two notes: 60 tokens (nonce 1) and 40 tokens (nonce 2)
     let aliceNotes: [Note, Note];
@@ -292,17 +366,20 @@ describe("ShieldedPool", function () {
         await commitmentOf(outputs[1]),
       ];
 
+      const rootBefore = await pool.currentRoot();
+
       const tx = transfer(aliceNotes, outputs);
 
+      // Alice's notes are leaves 0 and 1: the outputs are leaves 2 and 3
       await expect(tx)
         .to.emit(pool, "NullifierRevealed")
         .withArgs(inputNullifiers[0])
         .and.to.emit(pool, "NullifierRevealed")
         .withArgs(inputNullifiers[1])
         .and.to.emit(pool, "NoteCreated")
-        .withArgs(outputCommitments[0], bobPk, 70n, 3n)
+        .withArgs(outputCommitments[0], 2n, bobPk, 70n, 3n)
         .and.to.emit(pool, "NoteCreated")
-        .withArgs(outputCommitments[1], alicePk, 30n, 4n);
+        .withArgs(outputCommitments[1], 3n, alicePk, 30n, 4n);
       // A private transfer never moves tokens
       await expect(tx).to.changeTokenBalances(
         ethers,
@@ -317,6 +394,11 @@ describe("ShieldedPool", function () {
       for (const commitment of outputCommitments) {
         expect(await pool.commitments(commitment)).to.equal(true);
       }
+      // The tree has a new root, which is recorded; the old one stays known
+      const rootAfter = await pool.currentRoot();
+      expect(rootAfter).to.not.equal(rootBefore);
+      expect(await pool.knownRoots(rootAfter)).to.equal(true);
+      expect(await pool.knownRoots(rootBefore)).to.equal(true);
       // The new notes are not spent: their nullifiers are not revealed
       expect(
         await pool.nullifiers(await nullifierOf(outputs[0], BOB_SK)),
@@ -639,6 +721,22 @@ describe("ShieldedPool", function () {
         await commitmentOf({ pk: bobPk, amount: 100n, nonce: 3n }),
         await commitmentOf({ pk: bobPk, amount: 0n, nonce: 4n }),
       ];
+    });
+
+    it("Should reject more than two output commitments whatever the proof", async function () {
+      await expect(
+        pool.privateTransfer(
+          validNullifiers,
+          [...newCommitments, 123n],
+          badProof,
+        ),
+      ).to.be.revertedWithCustomError(pool, "InvalidOutputCount");
+    });
+
+    it("Should reject fewer than two output commitments whatever the proof", async function () {
+      await expect(
+        pool.privateTransfer(validNullifiers, [newCommitments[0]], badProof),
+      ).to.be.revertedWithCustomError(pool, "InvalidOutputCount");
     });
 
     it("Should reject a duplicated nullifier whatever the proof", async function () {
