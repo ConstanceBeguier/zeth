@@ -148,7 +148,8 @@ contract ShieldedPool {
     error InvalidSecretKey();
     /// @notice The nonce is not smaller than FIELD_SIZE
     error InvalidNonce();
-    /// @notice The commitment is not smaller than FIELD_SIZE
+    /// @notice The commitment is not smaller than FIELD_SIZE, or is 0 for a new note (the
+    ///         Merkle tree does not accept a 0 leaf)
     error InvalidCommitment();
     /// @notice The nullifier is not smaller than FIELD_SIZE
     error InvalidNullifier();
@@ -349,13 +350,17 @@ contract ShieldedPool {
     }
 
     /// @notice Checks the output commitments of a private transfer, independently of the
-    ///         proof: exactly two, field elements, new, and room for them in the tree
+    ///         proof: exactly two, non-zero field elements, new, and room for them in
+    ///         the tree
     /// @param outputCommitments Commitments of the notes to create
     function _checkOutputCommitments(uint256[] calldata outputCommitments) private view {
         if (outputCommitments.length != 2) revert InvalidOutputCount();
         if (_tree.size + 2 > MAX_LEAVES) revert TreeFull();
         for (uint256 i = 0; i < 2; ++i) {
-            if (outputCommitments[i] > FIELD_SIZE - 1) revert InvalidCommitment();
+            // 0 is rejected here rather than inside the tree library, which would
+            // revert with its own undocumented error after the proof is checked
+            uint256 commitment = outputCommitments[i];
+            if (commitment == 0 || commitment > FIELD_SIZE - 1) revert InvalidCommitment();
         }
         if (outputCommitments[0] == outputCommitments[1]) revert DuplicateCommitment();
         for (uint256 i = 0; i < 2; ++i) {

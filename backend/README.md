@@ -43,10 +43,10 @@ A proof that does not match the public inputs is rejected with `InvalidProof`. O
 
 Every commitment is inserted as a leaf of a **Lean Incremental Merkle Tree** ([zk-kit `LeanIMT`](https://www.npmjs.com/package/@zk-kit/lean-imt.sol)), whose internal nodes are `Poseidon(left, right)`. Unlike a classic fixed-depth tree, its depth grows with the number of leaves, and a node without a sibling is moved up without being hashed. An insertion is therefore much cheaper: about 220k gas for a `shield` instead of about 730k with a fixed tree of depth 20.
 
-- `currentRoot()` returns the current root (0 while the tree is empty), and `knownRoots(root)` tells whether the tree ever had this root. Future proofs will be able to refer to any known root, so that a proof does not become invalid when another transaction inserts a note first.
+- `currentRoot()` returns the current root (0 while the tree is empty), and `knownRoots(root)` tells whether `root` was the root of the tree after a transaction. Since `privateTransfer` inserts its two outputs at once, the root after its first output only is never recorded: clients must use the roots reached after whole transactions. Future proofs will be able to refer to any known root, so that a proof does not become invalid when another transaction inserts a note first.
 - `commitments(cm)` tells whether a note with this commitment was ever created. The tree itself rejects duplicate leaves.
 - `privateTransfer` inserts its two output commitments at once, which is why `outputCommitments` is a dynamic array that must hold exactly two elements (`InvalidOutputCount`).
-- The tree may hold at most `MAX_LEAVES = 2^MAX_TREE_DEPTH` notes, with `MAX_TREE_DEPTH = 20`; beyond that, `shield` and `privateTransfer` revert with `TreeFull`. The circuits will prove membership for trees up to this depth: a note in a deeper tree could never be spent.
+- The tree may hold at most `MAX_LEAVES = 2^MAX_TREE_DEPTH` notes, with `MAX_TREE_DEPTH = 20`; beyond that, `shield` and `privateTransfer` revert with `TreeFull`. An output commitment of 0 is rejected with `InvalidCommitment`, since the tree does not accept a 0 leaf. The circuits will prove membership for trees up to this depth: a note in a deeper tree could never be spent.
 
 Clients rebuild the tree from the `NoteCreated` events, in `leafIndex` order, with the JavaScript version of the same tree ([`@zk-kit/lean-imt`](https://www.npmjs.com/package/@zk-kit/lean-imt)) and Poseidon.
 

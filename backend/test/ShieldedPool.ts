@@ -269,6 +269,9 @@ describe("ShieldedPool", function () {
     // The tree size is the first field of the first state variable of the pool
     // (the LeanIMT data), so it is stored at slot 0. Tests write it directly to
     // simulate a full tree: inserting a million notes would take far too long.
+    // WARNING: this only changes the size, not the depth or the nodes of the
+    // tree. Only use it in tests that revert before any insertion: an actual
+    // insertion would run on an inconsistent tree.
     async function setTreeSize(size: bigint) {
       await networkHelpers.setStorageAt(await pool.getAddress(), 0n, size);
     }
@@ -780,6 +783,17 @@ describe("ShieldedPool", function () {
           badProof,
         ),
       ).to.be.revertedWithCustomError(pool, "InvalidNullifier");
+    });
+
+    it("Should reject an output commitment of 0 whatever the proof", async function () {
+      // The Merkle tree does not accept a 0 leaf
+      await expect(
+        pool.privateTransfer(
+          validNullifiers,
+          [0n, newCommitments[1]],
+          badProof,
+        ),
+      ).to.be.revertedWithCustomError(pool, "InvalidCommitment");
     });
 
     it("Should reject an output commitment that is not a field element whatever the proof", async function () {
