@@ -10,7 +10,7 @@ Smart contracts of Zeth, built with Hardhat 3. Tests use `mocha` and ethers.js.
 - `amount` is an amount of tokens, at most `2^64 - 1`.
 - `nonce` is a random number that makes each note unique.
 
-The contract only stores the **commitment** of each note, `cm = Poseidon(DS_CMT, pk, amount, nonce)`, and rejects a commitment that already exists. Spending a note requires its secret key (`pk` must equal `Poseidon(DS_SK, sk)`) and reveals its **nullifier** `nf = Poseidon(DS_NF, cm, sk)`. The contract stores the nullifiers it has seen and rejects any nullifier revealed twice, which prevents double spending.
+The contract only stores the **commitment** of each note, `cm = Poseidon(DS_CMT, pk, amount, nonce)`, as a leaf of a Merkle tree (see below), and rejects a commitment that already exists. Spending a note requires its secret key (`pk` must equal `Poseidon(DS_SK, sk)`) and reveals its **nullifier** `nf = Poseidon(DS_NF, cm, sk)`. The contract stores the nullifiers it has seen and rejects any nullifier revealed twice, which prevents double spending.
 
 | Function                                                     | What it does                                                                       |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
@@ -20,7 +20,7 @@ The contract only stores the **commitment** of each note, `cm = Poseidon(DS_CMT,
 
 ### Public inputs and proofs
 
-The spending functions take the **public inputs** of a zero-knowledge proof (nullifiers, output commitments, amount, receiver) and a **proof**. The contract relies on the public inputs alone to prevent double spending: it checks that they are field elements (and that the unshield amount is at most `2^64 - 1`), that the nullifiers have never been revealed and that the output commitments are new, then verifies the proof, then updates its state. For now it also reads two things from the proof: the output notes, which `NoteCreated` publishes in clear until notes are encrypted, and the spent notes, whose existence it checks until the Merkle tree is added. The range checks matter for real proofs: a verifier working modulo `p` could accept `nf + p` as `nf`, which is not in the `nullifiers` mapping, and let a note be spent twice.
+The spending functions take the **public inputs** of a zero-knowledge proof (nullifiers, output commitments, amount, receiver) and a **proof**. The contract relies on the public inputs alone to prevent double spending: it checks that they are field elements (and that the unshield amount is at most `2^64 - 1`), that the nullifiers have never been revealed and that the output commitments are new, then verifies the proof, then updates its state. For now it also reads two things from the proof: the output notes, which `NoteCreated` publishes in clear until notes are encrypted, and the spent notes, whose existence it checks by looking them up in the Merkle tree until it is checked with a Merkle membership proof. The range checks matter for real proofs: a verifier working modulo `p` could accept `nf + p` as `nf`, which is not in the `nullifiers` mapping, and let a note be spent twice.
 
 For now, the proof is a struct holding the **private inputs in clear**, and the contract verifies it by redoing the computations of the future circuit:
 
@@ -39,20 +39,31 @@ A proof that does not match the public inputs is rejected with `InvalidProof`. O
 >
 > For now, a pending `privateTransfer` can be blocked the same way: its outputs `(pk, amount, nonce)` are visible, so anyone can `shield` one of them first. This will disappear with zero-knowledge proofs, since outputs will only be commitments.
 
+### Merkle tree
+
+Every commitment is inserted as a leaf of a **Lean Incremental Merkle Tree** ([zk-kit `LeanIMT`](https://www.npmjs.com/package/@zk-kit/lean-imt.sol)), whose internal nodes are `Poseidon(left, right)`. Unlike a classic fixed-depth tree, its depth grows with the number of leaves, and a node without a sibling is moved up without being hashed. An insertion is therefore much cheaper: about 220k gas for a `shield` instead of about 730k with a fixed tree of depth 20.
+
+- `currentRoot()` returns the current root (0 while the tree is empty), and `knownRoots(root)` tells whether `root` was the root of the tree after a transaction. Since `privateTransfer` inserts its two outputs at once, the root after its first output only is never recorded: clients must use the roots reached after whole transactions. Future proofs will be able to refer to any known root, so that a proof does not become invalid when another transaction inserts a note first.
+- `commitments(cm)` tells whether a note with this commitment was ever created. The tree itself rejects duplicate leaves.
+- `privateTransfer` inserts its two output commitments at once, which is why `outputCommitments` is a dynamic array that must hold exactly two elements (`InvalidOutputCount`).
+- The tree may hold at most `MAX_LEAVES = 2^MAX_TREE_DEPTH` notes, with `MAX_TREE_DEPTH = 20`; beyond that, `shield` and `privateTransfer` revert with `TreeFull`. An output commitment of 0 is rejected with `InvalidCommitment`, since the tree does not accept a 0 leaf. The circuits will prove membership for trees up to this depth: a note in a deeper tree could never be spent.
+
+Clients rebuild the tree from the `NoteCreated` events, in `leafIndex` order, with the JavaScript version of the same tree ([`@zk-kit/lean-imt`](https://www.npmjs.com/package/@zk-kit/lean-imt)) and Poseidon.
+
 ### Events
 
-| Event                                        | Emitted by       | Use                                                                                                                     |
-| -------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `NoteCreated(commitment, pk, amount, nonce)` | every new note   | Lets the owner find the notes sent to their `pk` (indexed), with everything they need to spend them besides their `sk`. |
-| `NullifierRevealed(nullifier)`               | every spent note | Lets the owner check whether one of their notes has been spent.                                                         |
-| `Shielded(from, pk, amount, nonce)`          | `shield`         | A deposit, with the note's fields (the commitment is in `NoteCreated`).                                                 |
-| `Unshielded(to, amount)`                     | `unshield`       | A withdrawal.                                                                                                           |
+| Event                                                   | Emitted by       | Use                                                                                                                                                                                              |
+| ------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `NoteCreated(commitment, leafIndex, pk, amount, nonce)` | every new note   | Lets clients rebuild the Merkle tree (`leafIndex` is the note's position) and the owner find the notes sent to their `pk` (indexed), with everything they need to spend them besides their `sk`. |
+| `NullifierRevealed(nullifier)`                          | every spent note | Lets the owner check whether one of their notes has been spent.                                                                                                                                  |
+| `Shielded(from, pk, amount, nonce)`                     | `shield`         | A deposit, with the note's fields (the commitment is in `NoteCreated`).                                                                                                                          |
+| `Unshielded(to, amount)`                                | `unshield`       | A withdrawal.                                                                                                                                                                                    |
 
 To check whether a note has been spent, compute its nullifier and look for it in `NullifierRevealed` events (or in the `nullifiers` mapping). This requires `sk`. For now, `sk` is revealed by the first spend of any of its notes: from then on, anyone can compute the nullifiers of all the notes of that key and see which ones are spent. Once zero-knowledge proofs hide `sk`, only the owner of a note will be able to link it to its nullifier.
 
 ### Poseidon libraries
 
-Poseidon hashes come from [`poseidon-solidity`](https://github.com/vimwitch/poseidon-solidity). `PoseidonT3` (2 inputs), `PoseidonT4` (3 inputs) and `PoseidonT5` (4 inputs) are external libraries: they are too large to be copied into `ShieldedPool`, so each one is deployed on its own and linked to the pool at deployment. They are listed in `npmFilesToBuild` in `hardhat.config.ts` so that Hardhat compiles them.
+Poseidon hashes come from [`poseidon-solidity`](https://github.com/vimwitch/poseidon-solidity). `PoseidonT3` (2 inputs), `PoseidonT4` (3 inputs) and `PoseidonT5` (4 inputs) are external libraries: they are too large to be copied into `ShieldedPool`, so each one is deployed on its own and linked to the pool at deployment. They are listed in `npmFilesToBuild` in `hardhat.config.ts` so that Hardhat compiles them. The Merkle tree also uses `PoseidonT3` for its nodes.
 
 ## Supported tokens
 

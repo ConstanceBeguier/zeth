@@ -3,6 +3,7 @@ pragma solidity ^0.8.34;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {InternalLeanIMT, LeanIMTData} from "@zk-kit/lean-imt.sol/InternalLeanIMT.sol";
 import {PoseidonT3} from "poseidon-solidity/PoseidonT3.sol";
 import {PoseidonT4} from "poseidon-solidity/PoseidonT4.sol";
 import {PoseidonT5} from "poseidon-solidity/PoseidonT5.sol";
@@ -15,13 +16,18 @@ import {PoseidonT5} from "poseidon-solidity/PoseidonT5.sol";
 ///      owner's public key. Spending a note requires its secret key sk and reveals its
 ///      nullifier nf = Poseidon(DS_NF, cm, sk). A nullifier can only be revealed once,
 ///      which prevents spending a note twice.
+///      Every commitment is inserted as a leaf of a Lean Incremental Merkle Tree (zk-kit
+///      LeanIMT, Poseidon nodes), whose depth grows with the number of leaves. The tree
+///      also rejects duplicate commitments. The contract keeps every root the tree has
+///      had, so that a proof can refer to any of them.
 ///      Spending functions take the proof's public inputs and a "proof". For now, the
 ///      proof is a struct holding the private inputs in clear, and the contract checks
 ///      it by redoing the computations of the future circuit (`_verify...` functions).
 ///      WARNING: for now sk, amount and nonce are therefore revealed in the
 ///      transaction, so anyone who sees them (e.g. in the mempool) can spend all the
-///      notes of that key. Real ZK proofs will remove this. The Merkle tree will also
-///      be added.
+///      notes of that key. Real ZK proofs will remove this. For now, a spent note's
+///      existence is still checked by looking it up in the tree; it will be checked
+///      with a Merkle proof against a known root.
 ///
 ///      Supported tokens: standard ERC-20 tokens only (e.g. DAI, WETH). Not supported:
 ///      - fee-on-transfer tokens: rejected by `shield`, which checks the amount received;
@@ -31,6 +37,7 @@ import {PoseidonT5} from "poseidon-solidity/PoseidonT5.sol";
 ///      - tokens with transfer hooks (ERC-777).
 contract ShieldedPool {
     using SafeERC20 for IERC20;
+    using InternalLeanIMT for LeanIMTData;
 
     /// @notice A note, to create or to spend
     /// @param pk Public key of the owner
@@ -79,25 +86,38 @@ contract ShieldedPool {
     /// @notice Domain separation tag for nullifiers
     uint256 public constant DS_NF = 3;
 
+    /// @notice Largest depth the Merkle tree may reach. The circuits prove membership
+    ///         for trees up to this depth, so the tree must never grow deeper: a note
+    ///         beyond it could never be spent
+    uint256 public constant MAX_TREE_DEPTH = 20;
+
+    /// @notice Largest number of notes the Merkle tree may hold (2^MAX_TREE_DEPTH)
+    uint256 public constant MAX_LEAVES = 1 << MAX_TREE_DEPTH;
+
     // Upper case as required by solhint for immutables, which Slither flags
     // slither-disable-start naming-convention
     /// @notice The only token accepted by this pool
     IERC20 public immutable TOKEN;
     // slither-disable-end naming-convention
 
-    /// @notice Commitments of all notes ever created (spent or not)
-    mapping(uint256 commitment => bool exists) public commitments;
+    /// @notice Merkle tree of all note commitments (spent or not), in creation order
+    LeanIMTData private _tree;
+
+    /// @notice Every root the Merkle tree has ever had
+    mapping(uint256 root => bool known) public knownRoots;
 
     /// @notice Nullifiers of the notes that have been spent
     mapping(uint256 nullifier => bool revealed) public nullifiers;
 
     /// @notice Emitted when a note is created
     /// @param commitment Commitment of the new note
+    /// @param leafIndex Position of the commitment in the Merkle tree
     /// @param pk Public key of the owner of the new note
     /// @param amount Amount of the new note
     /// @param nonce Nonce of the new note
     event NoteCreated(
         uint256 indexed commitment,
+        uint256 leafIndex,
         uint256 indexed pk,
         uint256 amount,
         uint256 nonce
@@ -128,7 +148,8 @@ contract ShieldedPool {
     error InvalidSecretKey();
     /// @notice The nonce is not smaller than FIELD_SIZE
     error InvalidNonce();
-    /// @notice The commitment is not smaller than FIELD_SIZE
+    /// @notice The commitment is not smaller than FIELD_SIZE, or is 0 for a new note (the
+    ///         Merkle tree does not accept a 0 leaf)
     error InvalidCommitment();
     /// @notice The nullifier is not smaller than FIELD_SIZE
     error InvalidNullifier();
@@ -148,6 +169,10 @@ contract ShieldedPool {
     error UnbalancedTransfer();
     /// @notice The proof does not match the public inputs
     error InvalidProof();
+    /// @notice A private transfer must create exactly two notes
+    error InvalidOutputCount();
+    /// @notice The Merkle tree cannot hold more notes (MAX_LEAVES reached)
+    error TreeFull();
     /// @notice The pool did not receive exactly the shielded amount (e.g. fee-on-transfer token)
     error UnsupportedToken();
 
@@ -166,10 +191,13 @@ contract ShieldedPool {
         // 1. Checks
         if (note.amount == 0) revert InvalidAmount();
         commitment = computeCommitment(note.pk, note.amount, note.nonce);
-        if (commitments[commitment]) revert DuplicateCommitment();
+        if (commitments(commitment)) revert DuplicateCommitment();
+        if (_tree.size + 1 > MAX_LEAVES) revert TreeFull();
 
         // 2. State changes
-        _createNote(commitment, note);
+        uint256 leafIndex = _tree.size;
+        _recordRoot(_tree._insert(commitment));
+        _emitNoteCreated(commitment, leafIndex, note);
 
         // 3. Transfer, then check that the pool received exactly `note.amount`
         uint256 balanceBefore = TOKEN.balanceOf(address(this));
@@ -186,15 +214,17 @@ contract ShieldedPool {
     /// @notice Spends two notes owned by the same key and creates two new notes of the
     ///         same total amount
     /// @param inputNullifiers Nullifiers of the two notes to spend (public inputs)
-    /// @param outputCommitments Commitments of the two notes to create (public inputs)
+    /// @param outputCommitments Commitments of the two notes to create (public inputs).
+    ///        A dynamic array, so that both can be inserted in the tree at once
     /// @param proof Proof that the transfer is valid (private inputs in clear for now)
     function privateTransfer(
         uint256[2] calldata inputNullifiers,
-        uint256[2] calldata outputCommitments,
+        uint256[] calldata outputCommitments,
         PrivateTransferProof calldata proof
     ) external {
         // 1. Checks on the public inputs
-        _checkTransferPublicInputs(inputNullifiers, outputCommitments);
+        _checkInputNullifiers(inputNullifiers);
+        _checkOutputCommitments(outputCommitments);
 
         // 2. Check the proof
         _verifyPrivateTransfer(inputNullifiers, outputCommitments, proof);
@@ -203,10 +233,11 @@ contract ShieldedPool {
         for (uint256 i = 0; i < 2; ++i) {
             _revealNullifier(inputNullifiers[i]);
         }
-        for (uint256 i = 0; i < 2; ++i) {
-            // For now the output notes are published in clear (they will be encrypted)
-            _createNote(outputCommitments[i], proof.outputs[i]);
-        }
+        uint256 firstLeafIndex = _tree.size;
+        _recordRoot(_tree._insertMany(outputCommitments));
+        // For now the output notes are published in clear (they will be encrypted)
+        _emitNoteCreated(outputCommitments[0], firstLeafIndex, proof.outputs[0]);
+        _emitNoteCreated(outputCommitments[1], firstLeafIndex + 1, proof.outputs[1]);
     }
 
     /// @notice Spends a note and sends its whole amount to `receiver`
@@ -220,8 +251,8 @@ contract ShieldedPool {
         uint256 amount,
         UnshieldProof calldata proof
     ) external {
-        // 1. Checks on the public inputs (see _checkTransferPublicInputs for the
-        //    range checks)
+        // 1. Checks on the public inputs (see _checkInputNullifiers for the range
+        //    checks)
         if (receiver == address(0)) revert ZeroAddress();
         if (nullifier > FIELD_SIZE - 1) revert InvalidNullifier();
         if (amount > MAX_AMOUNT) revert InvalidAmount();
@@ -238,6 +269,19 @@ contract ShieldedPool {
 
         // 5. Emit events
         emit Unshielded(receiver, amount);
+    }
+
+    /// @notice Returns whether a note with this commitment was ever created (spent or not)
+    /// @param commitment Commitment of the note
+    /// @return True if the commitment is a leaf of the Merkle tree
+    function commitments(uint256 commitment) public view returns (bool) {
+        return _tree._has(commitment);
+    }
+
+    /// @notice Returns the current root of the Merkle tree (0 while it is empty)
+    /// @return The root
+    function currentRoot() external view returns (uint256) {
+        return _tree._root();
     }
 
     /// @notice Returns the public key of a secret key: pk = Poseidon(DS_SK, sk)
@@ -290,27 +334,37 @@ contract ShieldedPool {
         if (sk == 0 || sk > FIELD_SIZE - 1) revert InvalidSecretKey();
     }
 
-    /// @notice Checks the public inputs of a private transfer, independently of the proof
+    /// @notice Checks the input nullifiers of a private transfer, independently of the proof
     /// @dev They must be field elements: a proof verifier may work modulo FIELD_SIZE,
     ///      so nf + FIELD_SIZE could pass as nf while not being found in the
     ///      `nullifiers` mapping, letting a note be spent twice
     /// @param inputNullifiers Nullifiers of the notes to spend
-    /// @param outputCommitments Commitments of the notes to create
-    function _checkTransferPublicInputs(
-        uint256[2] calldata inputNullifiers,
-        uint256[2] calldata outputCommitments
-    ) private view {
+    function _checkInputNullifiers(uint256[2] calldata inputNullifiers) private view {
         for (uint256 i = 0; i < 2; ++i) {
             if (inputNullifiers[i] > FIELD_SIZE - 1) revert InvalidNullifier();
-            if (outputCommitments[i] > FIELD_SIZE - 1) revert InvalidCommitment();
         }
         if (inputNullifiers[0] == inputNullifiers[1]) revert DuplicateInput();
         for (uint256 i = 0; i < 2; ++i) {
             if (nullifiers[inputNullifiers[i]]) revert AlreadySpent();
         }
+    }
+
+    /// @notice Checks the output commitments of a private transfer, independently of the
+    ///         proof: exactly two, non-zero field elements, new, and room for them in
+    ///         the tree
+    /// @param outputCommitments Commitments of the notes to create
+    function _checkOutputCommitments(uint256[] calldata outputCommitments) private view {
+        if (outputCommitments.length != 2) revert InvalidOutputCount();
+        if (_tree.size + 2 > MAX_LEAVES) revert TreeFull();
+        for (uint256 i = 0; i < 2; ++i) {
+            // 0 is rejected here rather than inside the tree library, which would
+            // revert with its own undocumented error after the proof is checked
+            uint256 commitment = outputCommitments[i];
+            if (commitment == 0 || commitment > FIELD_SIZE - 1) revert InvalidCommitment();
+        }
         if (outputCommitments[0] == outputCommitments[1]) revert DuplicateCommitment();
         for (uint256 i = 0; i < 2; ++i) {
-            if (commitments[outputCommitments[i]]) revert DuplicateCommitment();
+            if (commitments(outputCommitments[i])) revert DuplicateCommitment();
         }
     }
 
@@ -320,7 +374,7 @@ contract ShieldedPool {
     /// @param proof Private inputs, in clear for now
     function _verifyPrivateTransfer(
         uint256[2] calldata inputNullifiers,
-        uint256[2] calldata outputCommitments,
+        uint256[] calldata outputCommitments,
         PrivateTransferProof calldata proof
     ) private view {
         for (uint256 i = 0; i < 2; ++i) {
@@ -366,16 +420,22 @@ contract ShieldedPool {
     function _spentNoteNullifier(uint256 sk, Note calldata note) private view returns (uint256) {
         if (derivePublicKey(sk) != note.pk) revert NotOwner();
         uint256 commitment = computeCommitment(note.pk, note.amount, note.nonce);
-        if (!commitments[commitment]) revert UnknownNote();
+        if (!commitments(commitment)) revert UnknownNote();
         return computeNullifier(commitment, sk);
     }
 
-    /// @notice Stores a new note's commitment
+    /// @notice Records a new root of the Merkle tree
+    /// @param root The new root
+    function _recordRoot(uint256 root) private {
+        knownRoots[root] = true;
+    }
+
+    /// @notice Emits the event of a note inserted at `leafIndex` in the Merkle tree
     /// @param commitment Commitment of the note
+    /// @param leafIndex Position of the commitment in the Merkle tree
     /// @param note The note
-    function _createNote(uint256 commitment, Note calldata note) private {
-        commitments[commitment] = true;
-        emit NoteCreated(commitment, note.pk, note.amount, note.nonce);
+    function _emitNoteCreated(uint256 commitment, uint256 leafIndex, Note calldata note) private {
+        emit NoteCreated(commitment, leafIndex, note.pk, note.amount, note.nonce);
     }
 
     /// @notice Marks a note as spent by revealing its nullifier
