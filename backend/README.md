@@ -12,32 +12,29 @@ Smart contracts of Zeth, built with Hardhat 3. Tests use `mocha` and ethers.js.
 
 The contract only stores the **commitment** of each note, `cm = Poseidon(DS_CMT, pk, amount, nonce)`, as a leaf of a Merkle tree (see below), and rejects a commitment that already exists. Spending a note requires its secret key (`pk` must equal `Poseidon(DS_SK, sk)`) and reveals its **nullifier** `nf = Poseidon(DS_NF, cm, sk)`. The contract stores the nullifiers it has seen and rejects any nullifier revealed twice, which prevents double spending.
 
-| Function                                                     | What it does                                                                       |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| `shield(note)`                                               | Deposits `note.amount` tokens and creates `note`.                                  |
-| `privateTransfer(inputNullifiers, outputCommitments, proof)` | Spends two notes of the same owner and creates two notes of the same total amount. |
-| `unshield(nullifier, receiver, amount, proof)`               | Spends a note and sends its whole `amount` to `receiver`.                          |
+| Function                                                                     | What it does                                                                       |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `shield(commitment, amount, encryptedNote, proof)`                           | Deposits `amount` tokens and creates the note with commitment `commitment`.        |
+| `privateTransfer(inputNullifiers, outputCommitments, encryptedNotes, proof)` | Spends two notes of the same owner and creates two notes of the same total amount. |
+| `unshield(nullifier, receiver, amount, proof)`                               | Spends a note and sends its whole `amount` to `receiver`.                          |
 
 ### Public inputs and proofs
 
-The spending functions take the **public inputs** of a zero-knowledge proof (nullifiers, output commitments, amount, receiver) and a **proof**. The contract relies on the public inputs alone to prevent double spending: it checks that they are field elements (and that the unshield amount is at most `2^64 - 1`), that the nullifiers have never been revealed and that the output commitments are new, then verifies the proof, then updates its state. For now it also reads two things from the proof: the output notes, which `NoteCreated` publishes in clear until notes are encrypted, and the spent notes, whose existence it checks by looking them up in the Merkle tree until it is checked with a Merkle membership proof. The range checks matter for real proofs: a verifier working modulo `p` could accept `nf + p` as `nf`, which is not in the `nullifiers` mapping, and let a note be spent twice.
+All three functions take the **public inputs** of a zero-knowledge proof (commitments, nullifiers, amounts, the receiver of an unshield, the hash of the encrypted notes, the depositor of a shield) and a **proof**. The contract relies on the public inputs alone to prevent double spending: it checks that they are field elements (and that amounts are at most `2^64 - 1`), that the nullifiers have never been revealed, that the commitments are new and that the encrypted notes have the right size, then verifies the proof, then updates its state. For now it also reads the spent notes from the proof, whose existence it checks by looking them up in the Merkle tree until it is checked with a Merkle membership proof. The range checks matter for real proofs: a verifier working modulo `p` could accept `nf + p` as `nf`, which is not in the `nullifiers` mapping, and let a note be spent twice.
 
 For now, the proof is a struct holding the **private inputs in clear**, and the contract verifies it by redoing the computations of the future circuit:
 
 | Proof                  | Private inputs            | What the contract checks                                                                                                                                             |
 | ---------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ShieldProof`          | `pk`, `nonce`             | The commitment is `Poseidon(DS_CMT, pk, amount, nonce)`, with the public `amount`.                                                                                   |
 | `PrivateTransferProof` | `sk`, `inputs`, `outputs` | `sk` owns both input notes, the notes exist, their nullifiers and the output commitments match the public inputs, and inputs and outputs have the same total amount. |
 | `UnshieldProof`        | `sk`, `note`              | `sk` owns the note, the note exists, and its nullifier and amount match the public inputs.                                                                           |
 
 A proof that does not match the public inputs is rejected with `InvalidProof`. Once zero-knowledge proofs are added, these structs will be replaced by real proofs, checked by a verifier contract, and the existence check will become a Merkle membership proof.
 
-> **⚠️ Work in progress:** for now, the proof is in clear, so spending a note reveals `sk`, `amount` and `nonce` in the transaction. Anyone who sees them can spend all the notes of that key. In the same way, a pending `unshield` can be copied with another `receiver` and sent first, since nothing binds the receiver to the proof yet. Zero-knowledge proofs will remove both problems.
+> **⚠️ Work in progress:** for now, the proof is in clear, so a transaction reveals its private inputs: spending a note reveals `sk`, `amount` and `nonce`, and a shield reveals the recipient's `pk` and the `nonce`. Anyone who sees a spend can spend all the notes of that key. Nothing is bound to the proof yet either: a pending `unshield` can be copied with another `receiver`, and a pending `shield` or `privateTransfer` can be copied or front-run to make it revert. Zero-knowledge proofs will remove all these problems.
 
 > **Compute keys and nullifiers locally.** `derivePublicKey(sk)` and `computeNullifier(cm, sk)` are public functions of the contract, but a client must never call them through an RPC node: the call would send `sk` to the node provider, even without a transaction. Clients should compute them locally with a JavaScript Poseidon implementation. The tests call these functions only because they run on a local Hardhat network.
-
-> **Shields can be front-run.** A pending `shield(note)` is visible in the mempool. Anyone can send the same call first: the victim's transaction then reverts with `DuplicateCommitment`. The attacker gains nothing, since they pay the deposit themselves and the note goes to the victim's `pk`. The victim only has to retry with a new nonce. This stays true once zero-knowledge proofs are added, because shields are public by design.
->
-> For now, a pending `privateTransfer` can be blocked the same way: its outputs `(pk, amount, nonce)` are visible, so anyone can `shield` one of them first. This will disappear with zero-knowledge proofs, since outputs will only be commitments.
 
 ### Merkle tree
 
@@ -50,14 +47,24 @@ Every commitment is inserted as a leaf of a **Lean Incremental Merkle Tree** ([z
 
 Clients rebuild the tree from the `NoteCreated` events, in `leafIndex` order, with the JavaScript version of the same tree ([`@zk-kit/lean-imt`](https://www.npmjs.com/package/@zk-kit/lean-imt)) and Poseidon.
 
+### Encrypted notes
+
+The owner of a new note needs its `amount` and `nonce` to spend it. The sender encrypts them for the recipient **off-chain**, and the contract publishes the result in `NoteCreated`. The contract never reads an encrypted note: it only checks its size and binds it to the proof.
+
+- Every encrypted note is `ENCRYPTED_NOTE_SIZE = 88` bytes long (ephemeral public key 32, encrypted amount 8 and nonce 32, authentication tag 16), so that its size reveals nothing. Any other size is rejected with `InvalidEncryptedNote`.
+- `hashEncryptedNote(encryptedNote)` (shield) and `hashEncryptedNotes(encryptedNote0, encryptedNote1)` (private transfer) return `keccak256(...) mod p`, a public input of the proof. The circuit does not use it, but a real proof binds it, so that nobody can swap the encrypted notes of a pending transaction. Keccak is enough since the circuit never recomputes it.
+- The planned scheme is ECIES with X25519, HKDF-SHA256 and ChaCha20-Poly1305. A recipient tries to decrypt every encrypted note: a wrong authentication tag means the note is for someone else, and a successful decryption gives `amount` and `nonce`, from which they recompute the commitment. The client library implementing it will come in a separate package.
+
+Once proofs are real, a shield also hides its recipient: the depositor computes the commitment and the encrypted note, and proves that the commitment is well formed without revealing `pk` or `nonce`. The depositor's address is a public input of that proof, so that a pending shield cannot be replayed from another address. Only the depositor and the amount stay public, as for any ERC-20 deposit.
+
 ### Events
 
-| Event                                                   | Emitted by       | Use                                                                                                                                                                                              |
-| ------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `NoteCreated(commitment, leafIndex, pk, amount, nonce)` | every new note   | Lets clients rebuild the Merkle tree (`leafIndex` is the note's position) and the owner find the notes sent to their `pk` (indexed), with everything they need to spend them besides their `sk`. |
-| `NullifierRevealed(nullifier)`                          | every spent note | Lets the owner check whether one of their notes has been spent.                                                                                                                                  |
-| `Shielded(from, pk, amount, nonce)`                     | `shield`         | A deposit, with the note's fields (the commitment is in `NoteCreated`).                                                                                                                          |
-| `Unshielded(to, amount)`                                | `unshield`       | A withdrawal.                                                                                                                                                                                    |
+| Event                                               | Emitted by       | Use                                                                                                                                             |
+| --------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NoteCreated(commitment, leafIndex, encryptedNote)` | every new note   | Lets clients rebuild the Merkle tree (`leafIndex` is the note's position) and recipients find their notes by trying to decrypt `encryptedNote`. |
+| `NullifierRevealed(nullifier)`                      | every spent note | Lets the owner check whether one of their notes has been spent.                                                                                 |
+| `Shielded(from, amount)`                            | `shield`         | A deposit.                                                                                                                                      |
+| `Unshielded(to, amount)`                            | `unshield`       | A withdrawal.                                                                                                                                   |
 
 To check whether a note has been spent, compute its nullifier and look for it in `NullifierRevealed` events (or in the `nullifiers` mapping). This requires `sk`. For now, `sk` is revealed by the first spend of any of its notes: from then on, anyone can compute the nullifiers of all the notes of that key and see which ones are spent. Once zero-knowledge proofs hide `sk`, only the owner of a note will be able to link it to its nullifier.
 
