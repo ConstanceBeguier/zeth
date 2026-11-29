@@ -20,10 +20,13 @@ import {PoseidonT5} from "poseidon-solidity/PoseidonT5.sol";
 ///      LeanIMT, Poseidon nodes), whose depth grows with the number of leaves. The tree
 ///      also rejects duplicate commitments. The contract keeps every root the tree has
 ///      had, so that a proof can refer to any of them.
-///      The owner of a note created by a private transfer learns its amount and nonce
-///      from an encrypted note (88 bytes, encrypted off-chain for the recipient) published
-///      in `NoteCreated`. Its hash is a public input of the proof, which binds it to the
-///      transfer. Shields stay public: `Shielded` publishes the note in clear.
+///      The owner of a new note learns its amount and nonce from an encrypted note
+///      (88 bytes, encrypted off-chain for the recipient) published in `NoteCreated`.
+///      Its hash is a public input of the proof, which binds it to the transaction.
+///      Shields also take a proof: the depositor computes the commitment and proves it
+///      is well formed, so the recipient's public key and the nonce stay hidden. The
+///      depositor's address is a public input of that proof, so that nobody can replay
+///      a pending shield.
 ///      Spending functions take the proof's public inputs and a "proof". For now, the
 ///      proof is a struct holding the private inputs in clear, and the contract checks
 ///      it by redoing the computations of the future circuit (`_verify...` functions).
@@ -63,6 +66,14 @@ contract ShieldedPool {
         uint256 sk;
         Note[2] inputs;
         Note[2] outputs;
+    }
+
+    /// @notice Private inputs of a shield proof, in clear for now
+    /// @param pk Public key of the owner of the new note
+    /// @param nonce Nonce of the new note
+    struct ShieldProof {
+        uint256 pk;
+        uint256 nonce;
     }
 
     /// @notice Private inputs of an unshield proof, in clear for now
@@ -121,8 +132,7 @@ contract ShieldedPool {
     /// @notice Emitted when a note is created
     /// @param commitment Commitment of the new note
     /// @param leafIndex Position of the commitment in the Merkle tree
-    /// @param encryptedNote The note's amount and nonce, encrypted for its owner (empty
-    ///        for a shield, whose note is public in `Shielded`)
+    /// @param encryptedNote The note's amount and nonce, encrypted for its owner
     event NoteCreated(uint256 indexed commitment, uint256 leafIndex, bytes encryptedNote);
 
     /// @notice Emitted when a note is spent
@@ -131,11 +141,8 @@ contract ShieldedPool {
 
     /// @notice Emitted when tokens enter the pool
     /// @param from Address the tokens come from
-    /// @param pk Public key of the owner of the new note
     /// @param amount Amount of tokens deposited
-    /// @param nonce Nonce of the new note: with `pk` and `amount`, it is all the owner
-    ///              needs to spend the note
-    event Shielded(address indexed from, uint256 indexed pk, uint256 amount, uint256 nonce);
+    event Shielded(address indexed from, uint256 amount);
 
     /// @notice Emitted when tokens leave the pool
     /// @param to Address receiving the tokens
@@ -187,32 +194,45 @@ contract ShieldedPool {
         TOKEN = token;
     }
 
-    /// @notice Deposits `note.amount` tokens and creates `note`
-    /// @dev The caller must have approved the pool for `note.amount` tokens
-    /// @param note The note to create
-    /// @return commitment Commitment of the new note
-    function shield(Note calldata note) external returns (uint256 commitment) {
-        // 1. Checks
-        if (note.amount == 0) revert InvalidAmount();
-        commitment = computeCommitment(note.pk, note.amount, note.nonce);
+    /// @notice Deposits `amount` tokens and creates a note with commitment `commitment`
+    /// @dev The caller must have approved the pool for `amount` tokens
+    /// @param commitment Commitment of the new note (public input)
+    /// @param amount Amount of tokens deposited, which is the note's amount (public input)
+    /// @param encryptedNote The new note, encrypted for its owner. Its hash is a public
+    ///        input of the proof
+    /// @param proof Proof that the commitment is well formed (private inputs in clear for
+    ///        now)
+    function shield(
+        uint256 commitment,
+        uint256 amount,
+        bytes calldata encryptedNote,
+        ShieldProof calldata proof
+    ) external {
+        // 1. Checks on the public inputs
+        if (amount == 0 || amount > MAX_AMOUNT) revert InvalidAmount();
+        if (commitment == 0 || commitment > FIELD_SIZE - 1) revert InvalidCommitment();
         if (commitments(commitment)) revert DuplicateCommitment();
         if (_tree.size + 1 > MAX_LEAVES) revert TreeFull();
+        if (encryptedNote.length != ENCRYPTED_NOTE_SIZE) revert InvalidEncryptedNote();
 
-        // 2. State changes
+        // 2. Check the proof
+        _verifyShield(commitment, amount, hashEncryptedNote(encryptedNote), msg.sender, proof);
+
+        // 3. State changes
         uint256 leafIndex = _tree.size;
         _recordRoot(_tree._insert(commitment));
-        emit NoteCreated(commitment, leafIndex, "");
+        emit NoteCreated(commitment, leafIndex, encryptedNote);
 
-        // 3. Transfer, then check that the pool received exactly `note.amount`
+        // 4. Transfer, then check that the pool received exactly `amount`
         uint256 balanceBefore = TOKEN.balanceOf(address(this));
-        TOKEN.safeTransferFrom(msg.sender, address(this), note.amount);
+        TOKEN.safeTransferFrom(msg.sender, address(this), amount);
         // Compared with an addition, not a subtraction: if the balance went down,
         // `balanceAfter - balanceBefore` would underflow and revert with Panic(0x11)
         uint256 balanceAfter = TOKEN.balanceOf(address(this));
-        if (balanceAfter != balanceBefore + note.amount) revert UnsupportedToken();
+        if (balanceAfter != balanceBefore + amount) revert UnsupportedToken();
 
-        // 4. Emit events
-        emit Shielded(msg.sender, note.pk, note.amount, note.nonce);
+        // 5. Emit events
+        emit Shielded(msg.sender, amount);
     }
 
     /// @notice Spends two notes owned by the same key and creates two new notes of the
@@ -296,6 +316,16 @@ contract ShieldedPool {
     /// @return The root
     function currentRoot() external view returns (uint256) {
         return _tree._root();
+    }
+
+    /// @notice Returns the hash of a shield's encrypted note, as a field element:
+    ///         keccak256(encryptedNote) mod FIELD_SIZE
+    /// @dev Keccak is used because the circuit never recomputes it: being a public input
+    ///      of the proof is enough to bind the encrypted note to the shield
+    /// @param encryptedNote Encrypted note of the new note
+    /// @return The hash, smaller than FIELD_SIZE
+    function hashEncryptedNote(bytes calldata encryptedNote) public pure returns (uint256) {
+        return uint256(keccak256(encryptedNote)) % FIELD_SIZE;
     }
 
     /// @notice Returns the hash of a transfer's two encrypted notes, as a field element:
@@ -397,17 +427,17 @@ contract ShieldedPool {
     }
 
     /// @notice Checks a private transfer proof: what the circuit will prove
-    /// @dev `encryptedNotesHash` is a public input that the circuit does not use: a real
-    ///      proof binds it anyway, so that nobody can swap the encrypted notes of a
-    ///      pending transfer. A proof in clear cannot bind anything, so it is unused here
+    /// @dev The third parameter is a public input: the hash of the two encrypted notes.
+    ///      The circuit does not use it, but a real proof binds it anyway, so that nobody
+    ///      can swap the encrypted notes of a pending transfer. A proof in clear cannot
+    ///      bind anything, so it is unnamed and unused here
     /// @param inputNullifiers Public inputs: nullifiers of the notes to spend
     /// @param outputCommitments Public inputs: commitments of the notes to create
-    /// @param encryptedNotesHash Public input: hash of the two encrypted notes
     /// @param proof Private inputs, in clear for now
     function _verifyPrivateTransfer(
         uint256[2] calldata inputNullifiers,
         uint256[] calldata outputCommitments,
-        uint256 encryptedNotesHash,
+        uint256 /* encryptedNotesHash */,
         PrivateTransferProof calldata proof
     ) private view {
         for (uint256 i = 0; i < 2; ++i) {
@@ -426,6 +456,25 @@ contract ShieldedPool {
         ) {
             revert UnbalancedTransfer();
         }
+    }
+
+    /// @notice Checks a shield proof: what the circuit will prove
+    /// @dev The third and fourth parameters are public inputs: the hash of the encrypted
+    ///      note and the depositor's address. The circuit does not use them, but a real
+    ///      proof binds them anyway, so that nobody can replay a pending shield from
+    ///      another address or with another encrypted note. A proof in clear cannot bind
+    ///      anything, so they are unnamed and unused here
+    /// @param commitment Public input: commitment of the new note
+    /// @param amount Public input: amount deposited
+    /// @param proof Private inputs, in clear for now
+    function _verifyShield(
+        uint256 commitment,
+        uint256 amount,
+        uint256 /* encryptedNoteHash */,
+        address /* depositor */,
+        ShieldProof calldata proof
+    ) private pure {
+        if (computeCommitment(proof.pk, amount, proof.nonce) != commitment) revert InvalidProof();
     }
 
     /// @notice Checks an unshield proof: what the circuit will prove
