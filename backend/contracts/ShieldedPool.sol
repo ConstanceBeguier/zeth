@@ -22,11 +22,13 @@ import {PoseidonT5} from "poseidon-solidity/PoseidonT5.sol";
 ///      had, so that a proof can refer to any of them.
 ///      The owner of a new note learns its amount and nonce from an encrypted note
 ///      (88 bytes, encrypted off-chain for the recipient) published in `NoteCreated`.
-///      Its hash is a public input of the proof, which binds it to the transaction.
+///      Its hash is a public input of the proof: once proofs are real, this will bind it
+///      to the transaction. For now the proof is in clear and binds nothing.
 ///      Shields also take a proof: the depositor computes the commitment and proves it
-///      is well formed, so the recipient's public key and the nonce stay hidden. The
-///      depositor's address is a public input of that proof, so that nobody can replay
-///      a pending shield.
+///      is well formed. The depositor's address is a public input of that proof. Once
+///      proofs are real, the recipient's public key and the nonce will stay hidden, and
+///      nobody will be able to replay a pending shield from another address. For now
+///      the proof is in clear, so neither holds yet.
 ///      Spending functions take the proof's public inputs and a "proof". For now, the
 ///      proof is a struct holding the private inputs in clear, and the contract checks
 ///      it by redoing the computations of the future circuit (`_verify...` functions).
@@ -50,8 +52,8 @@ contract ShieldedPool {
     /// @param pk Public key of the owner
     /// @param amount Amount of the note (0 is allowed, except for a shield)
     /// @param nonce Random nonce, makes the commitment unique and hiding. For now the
-    ///              proof is in clear, so a transfer's output nonces are still visible
-    ///              in the transaction
+    ///              proofs are in clear, so the nonces (and public keys) of a shield's
+    ///              note and of a transfer's outputs are still visible in the transaction
     struct Note {
         uint256 pk;
         uint256 amount;
@@ -320,25 +322,34 @@ contract ShieldedPool {
 
     /// @notice Returns the hash of a shield's encrypted note, as a field element:
     ///         keccak256(encryptedNote) mod FIELD_SIZE
-    /// @dev Keccak is used because the circuit never recomputes it: being a public input
-    ///      of the proof is enough to bind the encrypted note to the shield
-    /// @param encryptedNote Encrypted note of the new note
+    /// @dev Keccak is used because the circuit never recomputes it: once proofs are real,
+    ///      being a public input of the proof will be enough to bind the encrypted note
+    ///      to the shield
+    /// @param encryptedNote Encrypted note of the new note, ENCRYPTED_NOTE_SIZE bytes
     /// @return The hash, smaller than FIELD_SIZE
     function hashEncryptedNote(bytes calldata encryptedNote) public pure returns (uint256) {
+        if (encryptedNote.length != ENCRYPTED_NOTE_SIZE) revert InvalidEncryptedNote();
         return uint256(keccak256(encryptedNote)) % FIELD_SIZE;
     }
 
     /// @notice Returns the hash of a transfer's two encrypted notes, as a field element:
     ///         keccak256(encryptedNote0 || encryptedNote1) mod FIELD_SIZE
-    /// @dev Keccak is used because the circuit never recomputes it: being a public input
-    ///      of the proof is enough to bind the encrypted notes to the transfer
-    /// @param encryptedNote0 Encrypted note of the first output
-    /// @param encryptedNote1 Encrypted note of the second output
+    /// @dev Keccak is used because the circuit never recomputes it: once proofs are real,
+    ///      being a public input of the proof will be enough to bind the encrypted notes
+    ///      to the transfer. Both notes must be ENCRYPTED_NOTE_SIZE bytes: the hash
+    ///      concatenates them without their lengths, so without this check (a || x, y)
+    ///      and (a, x || y) would have the same hash
+    /// @param encryptedNote0 Encrypted note of the first output, ENCRYPTED_NOTE_SIZE bytes
+    /// @param encryptedNote1 Encrypted note of the second output, ENCRYPTED_NOTE_SIZE bytes
     /// @return The hash, smaller than FIELD_SIZE
     function hashEncryptedNotes(
         bytes calldata encryptedNote0,
         bytes calldata encryptedNote1
     ) public pure returns (uint256) {
+        if (
+            encryptedNote0.length != ENCRYPTED_NOTE_SIZE ||
+            encryptedNote1.length != ENCRYPTED_NOTE_SIZE
+        ) revert InvalidEncryptedNote();
         return uint256(keccak256(bytes.concat(encryptedNote0, encryptedNote1))) % FIELD_SIZE;
     }
 

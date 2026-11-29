@@ -252,6 +252,9 @@ describe("ShieldedPool", function () {
     });
 
     it("Should revert if the amount is greater than 2^64 - 1", async function () {
+      // The commitment is the one of a 100-token note: this test relies on the
+      // public amount being checked before the proof (which would otherwise
+      // fail with InvalidProof)
       const note = { pk: alicePk, amount: 100n, nonce: 1n };
 
       await expect(
@@ -286,16 +289,18 @@ describe("ShieldedPool", function () {
       ).to.be.revertedWithCustomError(pool, "InvalidCommitment");
     });
 
-    it("Should revert if the encrypted note does not have the right size", async function () {
-      await expect(
-        shield(
-          { pk: alicePk, amount: 100n, nonce: 1n },
-          alice,
-          undefined,
-          ethers.hexlify(ethers.randomBytes(87)),
-        ),
-      ).to.be.revertedWithCustomError(pool, "InvalidEncryptedNote");
-    });
+    for (const size of [0, 87, 89]) {
+      it(`Should revert if the encrypted note is ${size} bytes long`, async function () {
+        await expect(
+          shield(
+            { pk: alicePk, amount: 100n, nonce: 1n },
+            alice,
+            undefined,
+            ethers.hexlify(ethers.randomBytes(size)),
+          ),
+        ).to.be.revertedWithCustomError(pool, "InvalidEncryptedNote");
+      });
+    }
 
     it("Should revert if the public amount is not the note's amount", async function () {
       const note = { pk: alicePk, amount: 100n, nonce: 1n };
@@ -379,6 +384,25 @@ describe("ShieldedPool", function () {
           nonce: 1n,
         }),
       ).to.be.revertedWithCustomError(feePool, "UnsupportedToken");
+    });
+  });
+
+  describe("encrypted notes", function () {
+    it("Should reject a shield's encrypted note of the wrong size when hashing it", async function () {
+      await expect(
+        pool.hashEncryptedNote(ethers.hexlify(ethers.randomBytes(87))),
+      ).to.be.revertedWithCustomError(pool, "InvalidEncryptedNote");
+    });
+
+    it("Should reject a transfer's encrypted notes of the wrong size when hashing them", async function () {
+      // Without the size check, (a || x, y) and (a, x || y) would have the same hash
+      const bytes = ethers.randomBytes(176);
+      await expect(
+        pool.hashEncryptedNotes(
+          ethers.hexlify(bytes.slice(0, 89)),
+          ethers.hexlify(bytes.slice(89)),
+        ),
+      ).to.be.revertedWithCustomError(pool, "InvalidEncryptedNote");
     });
   });
 
@@ -850,16 +874,24 @@ describe("ShieldedPool", function () {
       ];
     });
 
-    it("Should reject an encrypted note of the wrong size whatever the proof", async function () {
-      await expect(
-        pool.privateTransfer(
-          validNullifiers,
-          newCommitments,
-          [randomEncryptedNote(), ethers.hexlify(ethers.randomBytes(89))],
-          badProof,
-        ),
-      ).to.be.revertedWithCustomError(pool, "InvalidEncryptedNote");
-    });
+    for (const index of [0, 1]) {
+      it(`Should reject encrypted note ${index} of the wrong size whatever the proof`, async function () {
+        const encryptedNotes: [string, string] = [
+          randomEncryptedNote(),
+          randomEncryptedNote(),
+        ];
+        encryptedNotes[index] = ethers.hexlify(ethers.randomBytes(89));
+
+        await expect(
+          pool.privateTransfer(
+            validNullifiers,
+            newCommitments,
+            encryptedNotes,
+            badProof,
+          ),
+        ).to.be.revertedWithCustomError(pool, "InvalidEncryptedNote");
+      });
+    }
 
     it("Should reject more than two output commitments whatever the proof", async function () {
       await expect(
