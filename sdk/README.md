@@ -4,6 +4,7 @@ TypeScript code shared by the Zeth frontend and the backend tests: Poseidon hash
 
 - `constants`: the protocol constants, equal to those of the `ShieldedPool` contract (`FIELD_SIZE`, `MAX_AMOUNT`, the domain separation tags, `ENCRYPTED_NOTE_SIZE`, `MAX_TREE_DEPTH`, `MAX_LEAVES`).
 - `field`: field element checks (`isFieldElement`, `assertFieldElement`), a uniformly random field element drawn with the platform's secure random generator (`randomFieldElement`), and big-endian conversions between bytes and `bigint` (`bytesToBigInt`, `bigIntToBytes`).
+- `poseidon`: `poseidon2`, `poseidon3` and `poseidon4`, the Poseidon hash with the circomlib parameters (same results as the circuits and the contract), built on [`poseidon-lite`](https://www.npmjs.com/package/poseidon-lite). Inputs must be field elements, otherwise they throw a `RangeError`.
 
 ## Usage
 

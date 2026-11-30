@@ -1,3 +1,4 @@
 // @zeth/sdk: client-side code shared by the frontend and the backend tests.
 export * from "./constants.ts";
 export * from "./field.ts";
+export * from "./poseidon.ts";
