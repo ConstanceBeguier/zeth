@@ -5,12 +5,16 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      # The backend tests use the SDK
+      - "sdk/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/backend.yml"
   pull_request:
     paths:
       - "backend/**"
+      # The backend tests use the SDK
+      - "sdk/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/backend.yml"

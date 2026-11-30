@@ -88,11 +88,15 @@ A `ShieldedPool` accepts a single ERC-20 token, fixed at deployment. Only standa
 
 ### Running Tests
 
-To run all the tests in the project, execute the following command:
+The tests use the SDK (`@zeth/sdk`, in `sdk/`), which must be compiled first. `npm test` does it for you:
 
 ```shell
-npx hardhat test
+npm test
 ```
+
+`npm run coverage` and `npm run typecheck` also compile the SDK first. If you run `npx hardhat test` directly, compile the SDK before with `npm run build --workspace=@zeth/sdk`.
+
+`test/SdkConsistency.ts` checks that the SDK computes exactly what the contract computes: constants, public keys, commitments, nullifiers, hashes of encrypted notes and Merkle roots. It also runs a shield and a private transfer with real encrypted notes, and checks that the recipient finds their note.
 
 ### Make a deployment to Sepolia
 
