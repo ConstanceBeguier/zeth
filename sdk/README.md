@@ -12,6 +12,8 @@ TypeScript code shared by the Zeth frontend and the backend tests: Poseidon hash
 
   Since `encSk` is derived from `sk`, anyone who learns `sk` can also decrypt every note sent to that user.
 
+- `note`: the `Note` type `(pk, amount, nonce)`, `createNote(pk, amount)` with a random nonce, `computeCommitment(note)` (`Poseidon(DS_CMT, pk, amount, nonce)`), `computeNullifier(commitment, sk)` (`Poseidon(DS_NF, commitment, sk)`) and `computeNoteNullifier(note, sk)`, which also checks that `sk` owns the note. Every function checks its inputs like the contract: a value the contract would reject throws here too.
+
 ## Usage
 
 Install the dependencies from the repository root (npm workspaces), then, in `sdk/`:
