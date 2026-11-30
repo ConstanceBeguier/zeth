@@ -4,3 +4,4 @@ export * from "./field.ts";
 export * from "./poseidon.ts";
 export * from "./keys.ts";
 export * from "./note.ts";
+export * from "./encryption.ts";
