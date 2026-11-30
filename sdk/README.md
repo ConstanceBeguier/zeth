@@ -5,6 +5,12 @@ TypeScript code shared by the Zeth frontend and the backend tests: Poseidon hash
 - `constants`: the protocol constants, equal to those of the `ShieldedPool` contract (`FIELD_SIZE`, `MAX_AMOUNT`, the domain separation tags, `ENCRYPTED_NOTE_SIZE`, `MAX_TREE_DEPTH`, `MAX_LEAVES`).
 - `field`: field element checks (`isFieldElement`, `assertFieldElement`), a uniformly random field element drawn with the platform's secure random generator (`randomFieldElement`), and big-endian conversions between bytes and `bigint` (`bytesToBigInt`, `bigIntToBytes`).
 - `poseidon`: `poseidon2`, `poseidon3` and `poseidon4`, the Poseidon hash with the circomlib parameters (same results as the circuits and the contract), built on [`poseidon-lite`](https://www.npmjs.com/package/poseidon-lite). Inputs must be field elements, otherwise they throw a `RangeError`.
+- `keys`: a user's keys, all derived from a single secret key `sk` (a non-zero field element, from `generateSecretKey`):
+  - `derivePublicKey(sk)`: `pk = Poseidon(DS_SK, sk)`, which owns notes;
+  - `deriveEncryptionKeys(sk)`: the X25519 key pair `(encSk, encPk)` used to encrypt notes, derived from `sk` with HKDF-SHA256;
+  - `deriveAddress(sk)`: the address `(pk, encPk)` a user gives to receive notes, and `encodeAddress` / `decodeAddress` to write it as text: `zeth_` followed by the hexadecimal of `pk || encPk || checksum`, where the 4-byte checksum (SHA-256) catches typos.
+
+  Since `encSk` is derived from `sk`, anyone who learns `sk` can also decrypt every note sent to that user.
 
 ## Usage
 

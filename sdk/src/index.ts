@@ -2,3 +2,4 @@
 export * from "./constants.ts";
 export * from "./field.ts";
 export * from "./poseidon.ts";
+export * from "./keys.ts";
