@@ -1,0 +1,9 @@
+{
+  "name": "zeth",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "backend",
+    "sdk"
+  ]
+}

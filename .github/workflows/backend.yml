@@ -5,10 +5,14 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/backend.yml"
   pull_request:
     paths:
       - "backend/**"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/backend.yml"
   workflow_dispatch:
 
@@ -39,9 +43,11 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: backend/package-lock.json
+          cache-dependency-path: package-lock.json
 
+      # Dependencies are installed for the whole npm workspace, from the root
       - run: npm ci
+        working-directory: .
 
       - name: Solhint
         run: npm run lint:sol
@@ -68,9 +74,11 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: backend/package-lock.json
+          cache-dependency-path: package-lock.json
 
+      # Dependencies are installed for the whole npm workspace, from the root
       - run: npm ci
+        working-directory: .
 
       - name: Run tests with coverage
         run: npm run coverage
@@ -114,13 +122,15 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: backend/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
+      # Dependencies are installed for the whole npm workspace, from the root
       - run: npm ci
+        working-directory: .
 
       - name: Install Slither
         run: pip install "slither-analyzer==${SLITHER_VERSION}"

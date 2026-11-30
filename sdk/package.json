@@ -1,0 +1,33 @@
+{
+  "name": "@zeth/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TypeScript SDK for Zeth: keys, notes, encryption and Merkle tree",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "mocha",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@types/chai": "^5.2.3",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.20.7",
+    "chai": "^6.3.0",
+    "mocha": "^12.0.3",
+    "prettier": "^3.10.1",
+    "typescript": "~6.0.3"
+  }
+}

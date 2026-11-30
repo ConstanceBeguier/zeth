@@ -1,0 +1,63 @@
+name: SDK CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sdk/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/sdk.yml"
+  pull_request:
+    paths:
+      - "sdk/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/sdk.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: sdk
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  check:
+    name: Lint, build & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      # Dependencies are installed for the whole npm workspace, from the root
+      - run: npm ci
+        working-directory: .
+
+      - name: Prettier
+        run: npm run format:check
+
+      - name: Typecheck
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: npm test
