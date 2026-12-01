@@ -61,6 +61,18 @@ describe("merkle", function () {
       expect(new MerkleTree(leaves).root).to.equal(oneByOne.root);
     });
 
+    it("Should find every leaf by commitment after several insertions", function () {
+      const leaves = commitments(50);
+      const tree = new MerkleTree(leaves.slice(0, 20));
+      for (const leaf of leaves.slice(20, 30)) tree.insert(leaf);
+      tree.insertMany(leaves.slice(30));
+
+      leaves.forEach((leaf, i) => {
+        expect(tree.has(leaf)).to.equal(true);
+        expect(tree.indexOf(leaf)).to.equal(i);
+      });
+    });
+
     it("Should find leaves by commitment", function () {
       const leaves = commitments(3);
       const tree = new MerkleTree(leaves);

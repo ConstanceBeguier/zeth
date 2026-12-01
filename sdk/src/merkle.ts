@@ -55,6 +55,13 @@ function assertLeaf(commitment: bigint): void {
 export class MerkleTree {
   #tree = new LeanIMT<bigint>(hashNodes);
 
+  // Leaf index of every commitment. LeanIMT's own has() and indexOf() scan all
+  // the leaves, so checking for duplicates while rebuilding a tree of n leaves
+  // would cost n^2 / 2 comparisons: negligible next to the Poseidon hashes for
+  // 20,000 notes, but about 12 minutes for a full tree of 2^20 notes. A Map
+  // answers in constant time.
+  #indexes = new Map<bigint, number>();
+
   /** Creates a tree with `commitments` as its first leaves, in this order. */
   constructor(commitments: bigint[] = []) {
     this.insertMany(commitments);
@@ -96,12 +103,12 @@ export class MerkleTree {
 
   /** Returns whether `commitment` is a leaf of the tree. */
   has(commitment: bigint): boolean {
-    return this.#tree.has(commitment);
+    return this.#indexes.has(commitment);
   }
 
   /** Returns the leaf index of `commitment`, or -1 if it is not in the tree. */
   indexOf(commitment: bigint): number {
-    return this.#tree.indexOf(commitment);
+    return this.#indexes.get(commitment) ?? -1;
   }
 
   /**
@@ -131,7 +138,11 @@ export class MerkleTree {
       seen.add(commitment);
     }
     if (commitments.length > 0) {
+      const firstIndex = this.size;
       this.#tree.insertMany(commitments);
+      commitments.forEach((commitment, i) => {
+        this.#indexes.set(commitment, firstIndex + i);
+      });
     }
   }
 
