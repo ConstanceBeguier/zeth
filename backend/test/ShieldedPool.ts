@@ -6,6 +6,7 @@ import type {
   MockERC20,
   ShieldedPool,
 } from "../types/ethers-contracts/index.js";
+import { deployPool } from "./helpers.js";
 
 const { ethers, networkHelpers } = await network.create();
 
@@ -35,16 +36,6 @@ function randomEncryptedNote(): string {
   return ethers.hexlify(ethers.randomBytes(88));
 }
 
-// Deploys the Poseidon libraries and a pool for `tokenAddress`, linked to them
-async function deployPool(tokenAddress: string): Promise<ShieldedPool> {
-  const libraries: Record<string, string> = {};
-  for (const name of ["PoseidonT3", "PoseidonT4", "PoseidonT5"]) {
-    const library = await ethers.deployContract(name);
-    libraries[name] = await library.getAddress();
-  }
-  return ethers.deployContract("ShieldedPool", [tokenAddress], { libraries });
-}
-
 describe("ShieldedPool", function () {
   let token: MockERC20;
   let pool: ShieldedPool;
@@ -60,7 +51,7 @@ describe("ShieldedPool", function () {
     [alice, bob, carol] = await ethers.getSigners();
 
     token = await ethers.deployContract("MockERC20");
-    pool = await deployPool(await token.getAddress());
+    pool = await deployPool(ethers, await token.getAddress());
 
     for (const user of [alice, bob]) {
       await token.mint(user.address, 1000n);
@@ -132,7 +123,7 @@ describe("ShieldedPool", function () {
 
     it("Should revert if the token is the zero address", async function () {
       await expect(
-        deployPool(ethers.ZeroAddress),
+        deployPool(ethers, ethers.ZeroAddress),
       ).to.be.revertedWithCustomError(pool, "ZeroAddress");
     });
   });
@@ -373,7 +364,7 @@ describe("ShieldedPool", function () {
 
     it("Should reject a fee-on-transfer token", async function () {
       const feeToken = await ethers.deployContract("FeeOnTransferERC20");
-      const feePool = await deployPool(await feeToken.getAddress());
+      const feePool = await deployPool(ethers, await feeToken.getAddress());
       await feeToken.mint(alice.address, 1000n);
       await feeToken.approve(await feePool.getAddress(), 1000n);
       const note = { pk: alicePk, amount: 100n, nonce: 1n };

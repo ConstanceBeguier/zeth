@@ -1,0 +1,28 @@
+# @zeth/sdk
+
+TypeScript code shared by the Zeth frontend and the backend tests: Poseidon hashes, keys, notes, encryption and the Merkle tree. It is built step by step. For now it provides:
+
+- `constants`: the protocol constants, equal to those of the `ShieldedPool` contract (`FIELD_SIZE`, `MAX_AMOUNT`, the domain separation tags, `ENCRYPTED_NOTE_SIZE`, `MAX_TREE_DEPTH`, `MAX_LEAVES`).
+- `field`: field element checks (`isFieldElement`, `assertFieldElement`), a uniformly random field element drawn with the platform's secure random generator (`randomFieldElement`), and big-endian conversions between bytes and `bigint` (`bytesToBigInt`, `bigIntToBytes`).
+- `poseidon`: `poseidon2`, `poseidon3` and `poseidon4`, the Poseidon hash with the circomlib parameters (same results as the circuits and the contract), built on [`poseidon-lite`](https://www.npmjs.com/package/poseidon-lite). Inputs must be field elements, otherwise they throw a `RangeError`.
+- `keys`: a user's keys, all derived from a single secret key `sk` (a non-zero field element, from `generateSecretKey`):
+  - `derivePublicKey(sk)`: `pk = Poseidon(DS_SK, sk)`, which owns notes;
+  - `deriveEncryptionKeys(sk)`: the X25519 key pair `(encSk, encPk)` used to encrypt notes, derived from `sk` with HKDF-SHA256;
+  - `deriveAddress(sk)`: the address `(pk, encPk)` a user gives to receive notes, and `encodeAddress` / `decodeAddress` to write it as text: `zeth_` followed by the hexadecimal of `pk || encPk || checksum`, where the 4-byte checksum (SHA-256) catches typos.
+
+  Since `encSk` is derived from `sk`, anyone who learns `sk` can also decrypt every note sent to that user.
+
+- `note`: the `Note` type `(pk, amount, nonce)`, `createNote(pk, amount)` with a random nonce, `computeCommitment(note)` (`Poseidon(DS_CMT, pk, amount, nonce)`), `computeNullifier(commitment, sk)` (`Poseidon(DS_NF, commitment, sk)`) and `computeNoteNullifier(note, sk)`, which also checks that `sk` owns the note. Every function checks its inputs like the contract: a value the contract would reject throws here too.
+- `encryption`: `encryptNote(note, recipientEncPk)` encrypts a note's amount and nonce for its recipient into 88 bytes (X25519 with a fresh ephemeral key per note, HKDF-SHA256, ChaCha20-Poly1305 with the commitment as associated data). `decryptNote(encryptedNote, commitment, recipient)` returns the note, or `null` if it is not for this recipient, has been tampered with, or does not match `commitment`. `recipient` holds `pk`, `encSk` and `encPk`: build it once with `deriveRecipientKeys(sk)` and reuse it while scanning, so that `encPk` is not recomputed for every note. `hashEncryptedNote` and `hashEncryptedNotes` compute the public input bound to the proof, exactly as the contract does (`keccak256(...) mod p`).
+- `merkle`: `MerkleTree`, the same Lean Incremental Merkle Tree as the contract ([`@zk-kit/lean-imt`](https://www.npmjs.com/package/@zk-kit/lean-imt), Poseidon nodes). Its root is 0 while it is empty, it rejects the commitments the contract rejects (0, not a field element, duplicates, more than `MAX_LEAVES`), and `MerkleTree.fromNoteCreatedEvents(events)` rebuilds it from `NoteCreated` events, checking that none is missing. `generateProof(leafIndex)` returns a Merkle proof in the format of the zk-kit circom template: it only contains the siblings that exist, and its `index` is the path bits, not the leaf's position (`leafIndex`). `MerkleTree.verifyProof(proof)` checks a proof against its root.
+
+## Usage
+
+Install the dependencies from the repository root (npm workspaces), then, in `sdk/`. The tests run the TypeScript sources directly, which requires Node.js 22.18 or later:
+
+```shell
+npm run build      # compile to dist/
+npm test           # run the tests (Mocha + Chai)
+npm run typecheck
+npm run format:check
+```
