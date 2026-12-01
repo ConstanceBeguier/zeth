@@ -159,10 +159,7 @@ describe("SDK consistency with the contract", function () {
     expect(await pool.knownRoots(proof.root)).to.equal(true);
 
     // Bob scans every NoteCreated event and finds exactly his note
-    const bobKeys = {
-      pk: bobAddress.pk,
-      encSk: sdk.deriveEncryptionKeys(bobSk).encSk,
-    };
+    const bobKeys = sdk.deriveRecipientKeys(bobSk);
     const events = await pool.queryFilter(pool.filters.NoteCreated());
     const bobNotes = events
       .map((event) =>

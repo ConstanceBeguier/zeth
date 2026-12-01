@@ -20,6 +20,7 @@ import { concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 
 import { ENCRYPTED_NOTE_SIZE, FIELD_SIZE } from "./constants.ts";
 import { bigIntToBytes, bytesToBigInt } from "./field.ts";
+import { deriveEncryptionKeys, derivePublicKey } from "./keys.ts";
 import { type Note, computeCommitment } from "./note.ts";
 
 /** HKDF context string for the symmetric key of a note, versioned. */
@@ -34,6 +35,16 @@ export interface RecipientKeys {
   pk: bigint;
   /** X25519 secret key (32 bytes), from deriveEncryptionKeys */
   encSk: Uint8Array;
+  /**
+   * X25519 public key (32 bytes) matching encSk. Kept here so that scanning
+   * notes does not recompute it for every note
+   */
+  encPk: Uint8Array;
+}
+
+/** Returns the keys a recipient needs to decrypt their notes, derived from `sk`. */
+export function deriveRecipientKeys(sk: bigint): RecipientKeys {
+  return { pk: derivePublicKey(sk), ...deriveEncryptionKeys(sk) };
 }
 
 /** Derives the symmetric key of a note from the X25519 shared secret. */
@@ -88,7 +99,8 @@ export function encryptNote(
  * recipient's keys. Returns the note if it is for this recipient and matches
  * the commitment, and null otherwise: wrong size, invalid ephemeral key, note
  * for someone else (wrong authentication tag), or a decrypted note whose
- * commitment differs.
+ * commitment differs. `recipient.encPk` must match `recipient.encSk`
+ * (use deriveRecipientKeys): otherwise every note decrypts to null.
  */
 export function decryptNote(
   encryptedNote: Uint8Array,
@@ -107,7 +119,7 @@ export function decryptNote(
     const key = noteKey(
       x25519.getSharedSecret(recipient.encSk, ephemeralPk),
       ephemeralPk,
-      x25519.getPublicKey(recipient.encSk),
+      recipient.encPk,
     );
     plaintext = chacha20poly1305(
       key,

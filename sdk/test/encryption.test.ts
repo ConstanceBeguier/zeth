@@ -19,6 +19,7 @@ import {
   decryptNote,
   deriveEncryptionKeys,
   derivePublicKey,
+  deriveRecipientKeys,
   encryptNote,
   generateSecretKey,
   hashEncryptedNote,
@@ -26,13 +27,11 @@ import {
 } from "../src/index.ts";
 
 // A user's keys: what the sender needs (pk, encPk) and what the recipient
-// needs (pk, encSk)
+// needs (pk, encSk, encPk)
 function newUser() {
   const sk = generateSecretKey();
-  const { encSk, encPk } = deriveEncryptionKeys(sk);
-  const pk = derivePublicKey(sk);
-  const keys: RecipientKeys = { pk, encSk };
-  return { pk, encPk, keys };
+  const keys: RecipientKeys = deriveRecipientKeys(sk);
+  return { pk: keys.pk, encPk: keys.encPk, keys };
 }
 
 // Encrypts `plaintextNote` like encryptNote, but with `associatedCommitment`
@@ -158,6 +157,30 @@ describe("encryption", function () {
         decryptNote(encryptedNote, computeCommitment(note), {
           ...bob.keys,
           pk: bob.pk + 1n,
+        }),
+      ).to.equal(null);
+    });
+
+    it("Should derive the recipient keys from the secret key", function () {
+      const sk = generateSecretKey();
+      const { encSk, encPk } = deriveEncryptionKeys(sk);
+      expect(deriveRecipientKeys(sk)).to.deep.equal({
+        pk: derivePublicKey(sk),
+        encSk,
+        encPk,
+      });
+    });
+
+    it("Should not decrypt with an encryption public key that does not match", function () {
+      const bob = newUser();
+      const carol = newUser();
+      const note = createNote(bob.pk, 70n);
+      const encryptedNote = encryptNote(note, bob.encPk);
+
+      expect(
+        decryptNote(encryptedNote, computeCommitment(note), {
+          ...bob.keys,
+          encPk: carol.encPk,
         }),
       ).to.equal(null);
     });
