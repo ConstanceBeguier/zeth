@@ -1,0 +1,77 @@
+name: Circuits CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "circuits/**"
+      # The circuit tests use the SDK
+      - "sdk/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/circuits.yml"
+  pull_request:
+    paths:
+      - "circuits/**"
+      - "sdk/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/circuits.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: circuits
+
+env:
+  NODE_VERSION: "22"
+  CIRCOM_VERSION: "v2.2.3"
+  # SHA-256 of circom-linux-amd64 for CIRCOM_VERSION. The release publishes no
+  # checksum: this one was computed when the version was pinned, so that CI
+  # always runs exactly the same binary
+  CIRCOM_SHA256: "85342c7ff332d948df7c0c50ecf201e6129349aef550ce873f3c811b79fe53a3"
+
+jobs:
+  check:
+    name: Lint & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install circom
+        working-directory: .
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL -o "$HOME/.local/bin/circom" \
+            "https://github.com/iden3/circom/releases/download/${CIRCOM_VERSION}/circom-linux-amd64"
+          echo "${CIRCOM_SHA256}  $HOME/.local/bin/circom" | sha256sum --check
+          chmod +x "$HOME/.local/bin/circom"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Dependencies are installed for the whole npm workspace, from the root
+      - run: npm ci
+        working-directory: .
+
+      - name: Prettier
+        run: npm run format:check
+
+      - name: Typecheck
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: circom --version && npm test

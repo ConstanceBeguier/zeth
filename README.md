@@ -12,6 +12,7 @@ npm install
 
 - [`backend/`](backend/README.md): the `ShieldedPool` smart contract, built with Hardhat 3.
 - [`sdk/`](sdk/README.md): `@zeth/sdk`, the TypeScript code shared by the frontend and the backend tests.
+- [`circuits/`](circuits/README.md): the circom circuits of the zero-knowledge proofs.
 
 ## Disclaimer
 

@@ -1,0 +1,40 @@
+{
+  "name": "@zeth/circuits",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Circom circuits of Zeth",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "mocha",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "pretest": "npm run build --workspace=@zeth/sdk",
+    "pretypecheck": "npm run build --workspace=@zeth/sdk"
+  },
+  "devDependencies": {
+    "@types/chai": "^5.2.3",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.20.7",
+    "@zeth/sdk": "^0.1.0",
+    "chai": "^6.3.0",
+    "circom_tester": "^0.0.24",
+    "mocha": "^12.0.3",
+    "prettier": "^3.10.1",
+    "typescript": "~6.0.3"
+  },
+  "dependencies": {
+    "circomlib": "^2.0.5"
+  },
+  "mocha": {
+    "spec": "test/**/*.test.ts",
+    "extension": [
+      "ts"
+    ],
+    "timeout": 120000
+  }
+}
