@@ -18,7 +18,7 @@ TypeScript code shared by the Zeth frontend and the backend tests: Poseidon hash
 
 ## Usage
 
-Install the dependencies from the repository root (npm workspaces), then, in `sdk/`:
+Install the dependencies from the repository root (npm workspaces), then, in `sdk/`. The tests run the TypeScript sources directly, which requires Node.js 22.18 or later:
 
 ```shell
 npm run build      # compile to dist/

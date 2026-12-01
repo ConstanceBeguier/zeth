@@ -36,5 +36,8 @@
     "@noble/hashes": "^2.4.0",
     "@zk-kit/lean-imt": "^2.2.5",
     "poseidon-lite": "^0.3.0"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }
