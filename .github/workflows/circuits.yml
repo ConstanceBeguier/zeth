@@ -9,6 +9,7 @@ on:
       - "sdk/**"
       - "package.json"
       - "package-lock.json"
+      - "scripts/check_circom_circuits.sh"
       - ".github/workflows/circuits.yml"
   pull_request:
     paths:
@@ -16,6 +17,7 @@ on:
       - "sdk/**"
       - "package.json"
       - "package-lock.json"
+      - "scripts/check_circom_circuits.sh"
       - ".github/workflows/circuits.yml"
   workflow_dispatch:
 
@@ -37,6 +39,7 @@ env:
   # checksum: this one was computed when the version was pinned, so that CI
   # always runs exactly the same binary
   CIRCOM_SHA256: "85342c7ff332d948df7c0c50ecf201e6129349aef550ce873f3c811b79fe53a3"
+  CIRCOMSPECT_VERSION: "0.9.0"
 
 jobs:
   check:
@@ -75,3 +78,44 @@ jobs:
       - name: Test
         if: ${{ !cancelled() }}
         run: circom --version && npm test
+
+  static-analysis:
+    name: Static analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install circom
+        working-directory: .
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL -o "$HOME/.local/bin/circom" \
+            "https://github.com/iden3/circom/releases/download/${CIRCOM_VERSION}/circom-linux-amd64"
+          echo "${CIRCOM_SHA256}  $HOME/.local/bin/circom" | sha256sum --check
+          chmod +x "$HOME/.local/bin/circom"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # circomlib, which the circuits include
+      - run: npm ci
+        working-directory: .
+
+      # circomspect publishes no binary: it is built once with cargo, then cached
+      - uses: actions/cache@v4
+        id: circomspect-cache
+        with:
+          path: ~/.cargo/bin/circomspect
+          key: circomspect-${{ env.CIRCOMSPECT_VERSION }}-${{ runner.os }}
+
+      - name: Install circomspect
+        if: steps.circomspect-cache.outputs.cache-hit != 'true'
+        run: cargo install circomspect --version "${CIRCOMSPECT_VERSION}" --locked
+
+      - name: Run circom --inspect and circomspect
+        working-directory: .
+        run: scripts/check_circom_circuits.sh

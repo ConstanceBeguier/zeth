@@ -6,6 +6,9 @@ include "circomlib/circuits/poseidon.circom";
 
 // Proves commitment = Poseidon(DS_CMT, pk, amount, nonce) without revealing pk
 // or nonce.
+//
+// Public inputs not used by the circuit, only bound to the proof:
+// @unused-public-inputs encryptedNoteHash depositor
 template Shield() {
     var DS_CMT = 2;
 
@@ -27,6 +30,7 @@ template Shield() {
     // amount < 2^64
     component amountBits = Num2Bits(64);
     amountBits.in <== amount;
+    _ <== amountBits.out;
 
     component hash = Poseidon(4);
     hash.inputs[0] <== DS_CMT;

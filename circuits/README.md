@@ -30,3 +30,12 @@ npm test           # compile the test circuits and check their witnesses
 npm run typecheck
 npm run format:check
 ```
+
+## Static analysis
+
+CI runs `scripts/check_circom_circuits.sh` (at the repository root), which you can also run locally. It fails on any finding of:
+
+- `circom --inspect`, e.g. a signal in no constraint, such as a public input that would not be bound to the proof;
+- [circomspect](https://github.com/trailofbits/circomspect) 0.9.0, except CS0017 ("intermediate signals should occur in at least two constraints") on the binding constraints `signal s <== x * x;` of the inputs listed in the circuit's `// @unused-public-inputs` tag: public inputs that the circuit does not use, only binds to the proof.
+
+It needs circom, circomspect (`cargo install circomspect --version 0.9.0 --locked`) and `jq`.
