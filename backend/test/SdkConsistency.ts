@@ -10,7 +10,7 @@ import type {
   MockERC20,
   ShieldedPool,
 } from "../types/ethers-contracts/index.js";
-import { deployPool } from "./helpers.js";
+import { deployPool, proveShieldForPool } from "./helpers.js";
 
 const { ethers } = await network.create();
 
@@ -117,17 +117,22 @@ describe("SDK consistency with the contract", function () {
 
     expect((await checkTree()).root).to.equal(0n);
 
-    // Alice shields two notes for herself, with real encrypted notes
+    // Alice shields two notes for herself, with real encrypted notes and proofs
     const aliceNotes: [sdk.Note, sdk.Note] = [
       sdk.createNote(aliceAddress.pk, 60n),
       sdk.createNote(aliceAddress.pk, 40n),
     ];
     for (const note of aliceNotes) {
+      const encryptedNote = sdk.encryptNote(note, aliceAddress.encPk);
       await pool.shield(
         sdk.computeCommitment(note),
         note.amount,
-        sdk.encryptNote(note, aliceAddress.encPk),
-        { pk: note.pk, nonce: note.nonce },
+        encryptedNote,
+        await proveShieldForPool(
+          note,
+          ethers.hexlify(encryptedNote),
+          alice.address,
+        ),
       );
       await checkTree();
     }

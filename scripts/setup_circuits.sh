@@ -70,7 +70,10 @@ quiet() {
 
 # Prints the contract name of circuit `name`'s verifier: shield -> ShieldVerifier
 verifier_contract() {
-  echo "$(echo "$1" | sed -E 's/(^|_)([a-z])/\U\2/g')Verifier"
+  echo "$1" | awk -F_ '{
+    for (i = 1; i <= NF; i++) printf "%s", toupper(substr($i, 1, 1)) substr($i, 2)
+    print "Verifier"
+  }'
 }
 
 # Writes to `output` the Solidity verifier of circuit `name`'s proving key, with

@@ -44,6 +44,30 @@ export interface ShieldProof {
   publicInputs: ShieldPublicInputs;
 }
 
+/** A Groth16 proof in the format of the Solidity verifiers (`ShieldProof`). */
+export interface SolidityProof {
+  a: [bigint, bigint];
+  b: [[bigint, bigint], [bigint, bigint]];
+  c: [bigint, bigint];
+}
+
+/**
+ * Converts a snarkjs proof to the format of the Solidity verifiers. The two
+ * coordinates of each element of b are swapped: snarkjs and the verifiers do
+ * not order them the same way.
+ */
+export function toSolidityProof(proof: Groth16Proof): SolidityProof {
+  const [a, b, c] = [proof.pi_a, proof.pi_b, proof.pi_c];
+  return {
+    a: [BigInt(a[0]), BigInt(a[1])],
+    b: [
+      [BigInt(b[0][1]), BigInt(b[0][0])],
+      [BigInt(b[1][1]), BigInt(b[1][0])],
+    ],
+    c: [BigInt(c[0]), BigInt(c[1])],
+  };
+}
+
 /** Returns the public inputs in the circuit's order, as snarkjs expects them. */
 function shieldPublicSignals(inputs: ShieldPublicInputs): string[] {
   return [
@@ -90,9 +114,10 @@ export async function proveShield(
 }
 
 /**
- * Returns whether `proof` is a valid shield proof for `publicInputs`. Public
- * inputs that are not field elements are rejected, as the contract does, and
- * so is a malformed proof (snarkjs would throw).
+ * Returns whether `proof` is a valid shield proof for `publicInputs`, as the
+ * verifier contract does: public inputs that are not field elements and
+ * malformed proofs are rejected. The other checks of ShieldedPool.shield (for
+ * example, a non-zero amount) are not repeated.
  */
 export async function verifyShieldProof(
   verificationKey: VerificationKey,

@@ -16,6 +16,7 @@ import {
   hashEncryptedNote,
   computeCommitment,
   proveShield,
+  toSolidityProof,
   verifyShieldProof,
 } from "../src/index.ts";
 
@@ -161,6 +162,20 @@ describe("proof", function () {
           publicInputs,
         }),
       ).to.equal(false);
+    });
+  });
+
+  describe("toSolidityProof", function () {
+    it("Should swap the coordinates of each element of b", function () {
+      const { pi_a, pi_b, pi_c } = shield.proof;
+      expect(toSolidityProof(shield.proof)).to.deep.equal({
+        a: [BigInt(pi_a[0]), BigInt(pi_a[1])],
+        b: [
+          [BigInt(pi_b[0][1]), BigInt(pi_b[0][0])],
+          [BigInt(pi_b[1][1]), BigInt(pi_b[1][0])],
+        ],
+        c: [BigInt(pi_c[0]), BigInt(pi_c[1])],
+      });
     });
   });
 });

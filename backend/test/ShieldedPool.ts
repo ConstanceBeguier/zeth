@@ -6,7 +6,9 @@ import type {
   MockERC20,
   ShieldedPool,
 } from "../types/ethers-contracts/index.js";
-import { deployPool } from "./helpers.js";
+import type { SolidityProof } from "@zeth/sdk";
+
+import { deployPool, proveShieldForPool } from "./helpers.js";
 
 const { ethers, networkHelpers } = await network.create();
 
@@ -21,14 +23,24 @@ const BOB_SK = 222n;
 
 type Note = { pk: bigint; amount: bigint; nonce: bigint };
 
-// Private inputs of the proofs (in clear for now)
+// Private inputs of the transfer and unshield proofs (in clear for now)
 type PrivateTransferProof = {
   sk: bigint;
   inputs: [Note, Note];
   outputs: [Note, Note];
 };
 type UnshieldProof = { sk: bigint; note: Note };
-type ShieldProof = { pk: bigint; nonce: bigint };
+
+// A shield proof that is not a valid proof, for tests where the contract must
+// reject the public inputs before verifying the proof
+const INVALID_SHIELD_PROOF: SolidityProof = {
+  a: [1n, 2n],
+  b: [
+    [3n, 4n],
+    [5n, 6n],
+  ],
+  c: [7n, 8n],
+};
 
 // Placeholder for an encrypted note: 88 random bytes. The contract only checks
 // the size and publishes the bytes; real encryption is done by the client
@@ -72,14 +84,16 @@ describe("ShieldedPool", function () {
 
   // Shields `note` from `from` (Alice by default). The public inputs
   // (commitment and amount) are computed from this valid note, as an honest
-  // client would. By default the proof uses the same values; a test can send
-  // another `proof` to check that the contract rejects it.
+  // client would. By default the proof is a valid Groth16 proof for these
+  // public inputs; a test can send another `proof` to check that the contract
+  // rejects it.
   async function shield(
     note: Note,
     from = alice,
-    proof: ShieldProof = { pk: note.pk, nonce: note.nonce },
+    proof?: SolidityProof,
     encryptedNote = randomEncryptedNote(),
   ) {
+    proof ??= await proveShieldForPool(note, encryptedNote, from.address);
     return pool
       .connect(from)
       .shield(await commitmentOf(note), note.amount, encryptedNote, proof);
@@ -117,13 +131,20 @@ describe("ShieldedPool", function () {
   }
 
   describe("deployment", function () {
-    it("Should store the token address", async function () {
+    it("Should store the token and shield verifier addresses", async function () {
       expect(await pool.TOKEN()).to.equal(await token.getAddress());
+      expect(await pool.SHIELD_VERIFIER()).to.not.equal(ethers.ZeroAddress);
     });
 
     it("Should revert if the token is the zero address", async function () {
       await expect(
         deployPool(ethers, ethers.ZeroAddress),
+      ).to.be.revertedWithCustomError(pool, "ZeroAddress");
+    });
+
+    it("Should revert if the shield verifier is the zero address", async function () {
+      await expect(
+        deployPool(ethers, await token.getAddress(), ethers.ZeroAddress),
       ).to.be.revertedWithCustomError(pool, "ZeroAddress");
     });
   });
@@ -237,15 +258,18 @@ describe("ShieldedPool", function () {
     });
 
     it("Should revert if the amount is 0", async function () {
+      // The SDK refuses to prove a shield of 0: the contract checks it first
       await expect(
-        shield({ pk: alicePk, amount: 0n, nonce: 1n }),
+        shield(
+          { pk: alicePk, amount: 0n, nonce: 1n },
+          alice,
+          INVALID_SHIELD_PROOF,
+        ),
       ).to.be.revertedWithCustomError(pool, "InvalidAmount");
     });
 
     it("Should revert if the amount is greater than 2^64 - 1", async function () {
-      // The commitment is the one of a 100-token note: this test relies on the
-      // public amount being checked before the proof (which would otherwise
-      // fail with InvalidProof)
+      // The public amount is checked before the proof
       const note = { pk: alicePk, amount: 100n, nonce: 1n };
 
       await expect(
@@ -253,29 +277,29 @@ describe("ShieldedPool", function () {
           await commitmentOf(note),
           MAX_AMOUNT + 1n,
           randomEncryptedNote(),
-          { pk: alicePk, nonce: 1n },
+          INVALID_SHIELD_PROOF,
         ),
       ).to.be.revertedWithCustomError(pool, "InvalidAmount");
     });
 
     it("Should revert if the commitment is 0", async function () {
       await expect(
-        pool.shield(0n, 100n, randomEncryptedNote(), {
-          pk: alicePk,
-          nonce: 1n,
-        }),
+        pool.shield(0n, 100n, randomEncryptedNote(), INVALID_SHIELD_PROOF),
       ).to.be.revertedWithCustomError(pool, "InvalidCommitment");
     });
 
     it("Should revert if the commitment is not smaller than the field size", async function () {
+      // The verifier would reduce it modulo the field size: the contract must
+      // reject it first, otherwise the same note could be shielded twice
       const note = { pk: alicePk, amount: 100n, nonce: 1n };
+      const encryptedNote = randomEncryptedNote();
 
       await expect(
         pool.shield(
           (await commitmentOf(note)) + FIELD_SIZE,
           100n,
-          randomEncryptedNote(),
-          { pk: alicePk, nonce: 1n },
+          encryptedNote,
+          await proveShieldForPool(note, encryptedNote, alice.address),
         ),
       ).to.be.revertedWithCustomError(pool, "InvalidCommitment");
     });
@@ -286,69 +310,87 @@ describe("ShieldedPool", function () {
           shield(
             { pk: alicePk, amount: 100n, nonce: 1n },
             alice,
-            undefined,
+            INVALID_SHIELD_PROOF,
             ethers.hexlify(ethers.randomBytes(size)),
           ),
         ).to.be.revertedWithCustomError(pool, "InvalidEncryptedNote");
       });
     }
 
+    it("Should reject an invalid proof", async function () {
+      await expect(
+        shield(
+          { pk: alicePk, amount: 100n, nonce: 1n },
+          alice,
+          INVALID_SHIELD_PROOF,
+        ),
+      ).to.be.revertedWithCustomError(pool, "InvalidProof");
+    });
+
+    it("Should reject a proof of another note", async function () {
+      const note = { pk: alicePk, amount: 100n, nonce: 1n };
+      const encryptedNote = randomEncryptedNote();
+      const otherNoteProof = await proveShieldForPool(
+        { ...note, nonce: 2n },
+        encryptedNote,
+        alice.address,
+      );
+
+      await expect(
+        shield(note, alice, otherNoteProof, encryptedNote),
+      ).to.be.revertedWithCustomError(pool, "InvalidProof");
+    });
+
     it("Should revert if the public amount is not the note's amount", async function () {
       const note = { pk: alicePk, amount: 100n, nonce: 1n };
+      const encryptedNote = randomEncryptedNote();
 
       await expect(
-        pool.shield(await commitmentOf(note), 50n, randomEncryptedNote(), {
-          pk: alicePk,
-          nonce: 1n,
-        }),
+        pool.shield(
+          await commitmentOf(note),
+          50n,
+          encryptedNote,
+          await proveShieldForPool(note, encryptedNote, alice.address),
+        ),
       ).to.be.revertedWithCustomError(pool, "InvalidProof");
     });
 
-    it("Should revert if the proof's nonce does not match the commitment", async function () {
+    it("Should reject a pending shield replayed from another address", async function () {
+      // Bob copies Alice's pending transaction: the depositor is a public input
+      // of the proof
+      const note = { pk: alicePk, amount: 100n, nonce: 1n };
+      const encryptedNote = randomEncryptedNote();
+      const aliceProof = await proveShieldForPool(
+        note,
+        encryptedNote,
+        alice.address,
+      );
+
       await expect(
-        shield({ pk: alicePk, amount: 100n, nonce: 1n }, alice, {
-          pk: alicePk,
-          nonce: 2n,
-        }),
+        shield(note, bob, aliceProof, encryptedNote),
       ).to.be.revertedWithCustomError(pool, "InvalidProof");
     });
 
-    it("Should revert if the proof's public key is 0", async function () {
-      await expect(
-        shield({ pk: alicePk, amount: 100n, nonce: 1n }, alice, {
-          pk: 0n,
-          nonce: 1n,
-        }),
-      ).to.be.revertedWithCustomError(pool, "InvalidPublicKey");
-    });
+    it("Should reject a pending shield replayed with another encrypted note", async function () {
+      // The hash of the encrypted note is a public input of the proof
+      const note = { pk: alicePk, amount: 100n, nonce: 1n };
+      const proof = await proveShieldForPool(
+        note,
+        randomEncryptedNote(),
+        alice.address,
+      );
 
-    it("Should revert if the proof's public key is not smaller than the field size", async function () {
       await expect(
-        shield({ pk: alicePk, amount: 100n, nonce: 1n }, alice, {
-          pk: FIELD_SIZE,
-          nonce: 1n,
-        }),
-      ).to.be.revertedWithCustomError(pool, "InvalidPublicKey");
-    });
-
-    it("Should revert if the proof's nonce is not smaller than the field size", async function () {
-      // 1 + FIELD_SIZE has the same commitment as 1 (Poseidon works modulo FIELD_SIZE)
-      await expect(
-        shield({ pk: alicePk, amount: 100n, nonce: 1n }, alice, {
-          pk: alicePk,
-          nonce: 1n + FIELD_SIZE,
-        }),
-      ).to.be.revertedWithCustomError(pool, "InvalidNonce");
+        shield(note, alice, proof, randomEncryptedNote()),
+      ).to.be.revertedWithCustomError(pool, "InvalidProof");
     });
 
     it("Should reject an existing commitment whatever the proof", async function () {
       const note = { pk: alicePk, amount: 100n, nonce: 1n };
       await shield(note);
 
-      // The proof would fail (wrong nonce), but the public commitment is
-      // rejected first
       await expect(
-        shield(note, alice, { pk: alicePk, nonce: 2n }),
+        shield(note, alice, INVALID_SHIELD_PROOF),
       ).to.be.revertedWithCustomError(pool, "DuplicateCommitment");
     });
 
@@ -368,12 +410,15 @@ describe("ShieldedPool", function () {
       await feeToken.mint(alice.address, 1000n);
       await feeToken.approve(await feePool.getAddress(), 1000n);
       const note = { pk: alicePk, amount: 100n, nonce: 1n };
+      const encryptedNote = randomEncryptedNote();
 
       await expect(
-        feePool.shield(await commitmentOf(note), 100n, randomEncryptedNote(), {
-          pk: alicePk,
-          nonce: 1n,
-        }),
+        feePool.shield(
+          await commitmentOf(note),
+          100n,
+          encryptedNote,
+          await proveShieldForPool(note, encryptedNote, alice.address),
+        ),
       ).to.be.revertedWithCustomError(feePool, "UnsupportedToken");
     });
   });
