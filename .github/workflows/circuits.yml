@@ -11,6 +11,7 @@ on:
       - "package-lock.json"
       - "scripts/check_circom_circuits.sh"
       - "scripts/setup_circuits.sh"
+      - "backend/contracts/verifiers/**"
       - ".github/workflows/circuits.yml"
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - "package-lock.json"
       - "scripts/check_circom_circuits.sh"
       - "scripts/setup_circuits.sh"
+      - "backend/contracts/verifiers/**"
       - ".github/workflows/circuits.yml"
   workflow_dispatch:
 
