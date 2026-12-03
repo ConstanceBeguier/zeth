@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "TypeScript SDK for Zeth: keys, notes, encryption, Merkle tree and proofs",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "exports": {
     ".": {

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Circom circuits of Zeth",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "engines": {
     "node": ">=22.18"
