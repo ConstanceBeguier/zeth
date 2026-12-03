@@ -10,6 +10,7 @@ on:
       - "package.json"
       - "package-lock.json"
       - "scripts/check_circom_circuits.sh"
+      - "scripts/setup_circuits.sh"
       - ".github/workflows/circuits.yml"
   pull_request:
     paths:
@@ -18,6 +19,7 @@ on:
       - "package.json"
       - "package-lock.json"
       - "scripts/check_circom_circuits.sh"
+      - "scripts/setup_circuits.sh"
       - ".github/workflows/circuits.yml"
   workflow_dispatch:
 
@@ -119,3 +121,40 @@ jobs:
       - name: Run circom --inspect and circomspect
         working-directory: .
         run: scripts/check_circom_circuits.sh
+
+  artifacts:
+    name: Trusted setup artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install circom
+        working-directory: .
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL -o "$HOME/.local/bin/circom" \
+            "https://github.com/iden3/circom/releases/download/${CIRCOM_VERSION}/circom-linux-amd64"
+          echo "${CIRCOM_SHA256}  $HOME/.local/bin/circom" | sha256sum --check
+          chmod +x "$HOME/.local/bin/circom"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # snarkjs and circomlib
+      - run: npm ci
+        working-directory: .
+
+      # The Powers of Tau (36 MB) is downloaded once, then cached. The script
+      # checks its SHA-256 either way
+      - uses: actions/cache@v4
+        with:
+          path: circuits/build/ppot_0080_15.ptau
+          key: ptau-ppot_0080_15
+
+      - name: Check that circuits/artifacts/ matches the circuits
+        working-directory: .
+        run: scripts/setup_circuits.sh --check

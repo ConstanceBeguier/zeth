@@ -5,12 +5,15 @@ on:
     branches: [main]
     paths:
       - "sdk/**"
+      # The proof tests use the circuits' trusted setup files
+      - "circuits/artifacts/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/sdk.yml"
   pull_request:
     paths:
       - "sdk/**"
+      - "circuits/artifacts/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/sdk.yml"

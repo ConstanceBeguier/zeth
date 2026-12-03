@@ -15,6 +15,11 @@ Circuits work over the BN254 scalar field (circom's `bn128` prime, passed with `
   - `shield.circom`: proves that a shield's commitment is `Poseidon(DS_CMT, pk, amount, nonce)` without revealing `pk` or `nonce`, with `pk != 0` and `amount < 2^64`. Public inputs, in this order: `commitment`, `amount`, `encryptedNoteHash`, `depositor`. The last two are not used by the circuit, but they are bound to the proof, so that a pending shield cannot be replayed from another address or with another encrypted note.
   - `private_transfer.circom` and `unshield.circom` will come next.
 - `test/`: the tests of each circuit, and `helpers.ts`, which compiles a circuit for a test.
+- `artifacts/`: the files of each circuit's trusted setup, used by the SDK to prove and verify: compiled circuit (`<circuit>.wasm`), proving key (`<circuit>.zkey`) and verification key (`<circuit>.vkey.json`).
+
+## Trusted setup
+
+`scripts/setup_circuits.sh` (at the repository root) writes `artifacts/`; rerun it after any change to a circuit. CI runs `scripts/setup_circuits.sh --check`, which writes nothing and fails unless `artifacts/` matches the current circuits: same compiled circuit, proving key built from the circuit and the Powers of Tau (`snarkjs zkey verify`), verification key of that proving key. Phase 1 is the [Perpetual Powers of Tau](https://github.com/privacy-scaling-explorations/perpetualpowersoftau) of PSE, for up to 2^15 constraints, checked against a pinned SHA-256. Phase 2 has a single random contribution, so whoever ran the script could forge proofs: **these keys are for development only**, a real deployment needs a multi-party ceremony.
 
 ## Usage
 
