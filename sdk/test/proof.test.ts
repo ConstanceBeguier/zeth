@@ -181,9 +181,6 @@ describe("proof", function () {
   });
 
   describe("unshield", function () {
-    // Proving can exceed Mocha's default timeout (2 s) on a slow machine
-    this.timeout(30000);
-
     const unshieldArtifacts: ProvingArtifacts = {
       wasm: artifact("unshield.wasm"),
       zkey: artifact("unshield.zkey"),
@@ -320,8 +317,6 @@ describe("proof", function () {
   });
 
   describe("private transfer", function () {
-    this.timeout(30000);
-
     const transferArtifacts: ProvingArtifacts = {
       wasm: artifact("private_transfer.wasm"),
       zkey: artifact("private_transfer.zkey"),

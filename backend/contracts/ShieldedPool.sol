@@ -369,9 +369,10 @@ contract ShieldedPool {
     /// @notice Returns the hash of a transfer's two encrypted notes, as a field element:
     ///         keccak256(encryptedNote0 || encryptedNote1) mod FIELD_SIZE
     /// @dev Keccak is used because the circuit never recomputes it: being a public input
-    ///      of the proof is enough to bind the encrypted notes to the transfer. Both notes must be ENCRYPTED_NOTE_SIZE bytes: the hash
-    ///      concatenates them without their lengths, so without this check (a || x, y)
-    ///      and (a, x || y) would have the same hash
+    ///      of the proof is enough to bind the encrypted notes to the transfer. Both notes
+    ///      must be ENCRYPTED_NOTE_SIZE bytes: the hash concatenates them without their
+    ///      lengths, so without this check (a || x, y) and (a, x || y) would have the
+    ///      same hash
     /// @param encryptedNote0 Encrypted note of the first output, ENCRYPTED_NOTE_SIZE bytes
     /// @param encryptedNote1 Encrypted note of the second output, ENCRYPTED_NOTE_SIZE bytes
     /// @return The hash, smaller than FIELD_SIZE

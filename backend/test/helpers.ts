@@ -4,8 +4,10 @@ import type { HardhatEthers } from "@nomicfoundation/hardhat-ethers/types";
 import {
   MerkleTree,
   type Note,
+  type PrivateTransferPublicInputs,
   type SolidityProof,
   computeCommitment,
+  provePrivateTransfer,
   proveShield,
   proveUnshield,
   toSolidityProof,
@@ -74,22 +76,27 @@ export async function proveShieldForPool(
   return toSolidityProof(proof);
 }
 
+// The pool's tree, rebuilt from its NoteCreated events
+export async function poolTree(pool: ShieldedPool): Promise<MerkleTree> {
+  const events = await pool.queryFilter(pool.filters.NoteCreated());
+  return MerkleTree.fromNoteCreatedEvents(
+    events.map((event) => ({
+      commitment: event.args.commitment,
+      leafIndex: event.args.leafIndex,
+    })),
+  );
+}
+
 // Returns a valid unshield proof of `note`, owned by `sk`, to `receiver`, in the
 // format of ShieldedPool.unshield, and the root it is for: the pool's current
-// root, from its tree rebuilt from the NoteCreated events
+// root
 export async function proveUnshieldForPool(
   pool: ShieldedPool,
   note: Note,
   sk: bigint,
   receiver: string,
 ): Promise<{ root: bigint; proof: SolidityProof }> {
-  const events = await pool.queryFilter(pool.filters.NoteCreated());
-  const tree = MerkleTree.fromNoteCreatedEvents(
-    events.map((event) => ({
-      commitment: event.args.commitment,
-      leafIndex: event.args.leafIndex,
-    })),
-  );
+  const tree = await poolTree(pool);
   const merkleProof = tree.generateProof(tree.indexOf(computeCommitment(note)));
   const { proof } = await proveUnshield(
     note,
@@ -99,6 +106,35 @@ export async function proveUnshieldForPool(
     artifacts("unshield"),
   );
   return { root: merkleProof.root, proof: toSolidityProof(proof) };
+}
+
+// Returns a valid private transfer proof that `sk` spends `inputs` and creates
+// `outputs` with `encryptedNotes`, in the format of ShieldedPool.privateTransfer,
+// and its public inputs. The inputs are proven to be in `tree` (the pool's
+// current tree by default)
+export async function proveTransferForPool(
+  pool: ShieldedPool,
+  sk: bigint,
+  inputs: [Note, Note],
+  outputs: [Note, Note],
+  encryptedNotes: [string, string],
+  tree?: MerkleTree,
+): Promise<{
+  publicInputs: PrivateTransferPublicInputs;
+  proof: SolidityProof;
+}> {
+  tree ??= await poolTree(pool);
+  const proofOf = (note: Note) =>
+    tree.generateProof(tree.indexOf(computeCommitment(note)));
+  const { proof, publicInputs } = await provePrivateTransfer(
+    sk,
+    inputs,
+    [proofOf(inputs[0]), proofOf(inputs[1])],
+    outputs,
+    [getBytes(encryptedNotes[0]), getBytes(encryptedNotes[1])],
+    artifacts("private_transfer"),
+  );
+  return { publicInputs, proof: toSolidityProof(proof) };
 }
 
 // snarkjs keeps worker threads alive, which would prevent Mocha from exiting:

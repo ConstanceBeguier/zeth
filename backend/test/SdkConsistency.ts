@@ -13,6 +13,7 @@ import type {
 import {
   deployPool,
   proveShieldForPool,
+  proveTransferForPool,
   proveUnshieldForPool,
 } from "./helpers.js";
 
@@ -146,17 +147,25 @@ describe("SDK consistency with the contract", function () {
       sdk.createNote(bobAddress.pk, 70n),
       sdk.createNote(aliceAddress.pk, 30n),
     ];
+    const encryptedNotes: [string, string] = [
+      ethers.hexlify(sdk.encryptNote(outputs[0], bobAddress.encPk)),
+      ethers.hexlify(sdk.encryptNote(outputs[1], aliceAddress.encPk)),
+    ];
+    // The SDK computes the public inputs, with Merkle proofs built from the
+    // NoteCreated events
+    const { publicInputs, proof: transferProof } = await proveTransferForPool(
+      pool,
+      aliceSk,
+      aliceNotes,
+      outputs,
+      encryptedNotes,
+    );
     await pool.privateTransfer(
-      [
-        sdk.computeNoteNullifier(aliceNotes[0], aliceSk),
-        sdk.computeNoteNullifier(aliceNotes[1], aliceSk),
-      ],
-      [sdk.computeCommitment(outputs[0]), sdk.computeCommitment(outputs[1])],
-      [
-        sdk.encryptNote(outputs[0], bobAddress.encPk),
-        sdk.encryptNote(outputs[1], aliceAddress.encPk),
-      ],
-      { sk: aliceSk, inputs: aliceNotes, outputs },
+      publicInputs.root,
+      publicInputs.nullifiers,
+      publicInputs.commitments,
+      encryptedNotes,
+      transferProof,
     );
     const tree = await checkTree();
 

@@ -284,7 +284,9 @@ export async function verifyUnshieldProof(
  * the transfer: `sk` does not own an input, the same note is spent twice,
  * invalid note or key, Merkle proofs that are invalid, not for these notes or
  * for different roots, two equal outputs or an output equal to an input,
- * unbalanced amounts, or encrypted notes that are not 88 bytes long.
+ * unbalanced amounts, or encrypted notes that are not 88 bytes long. It does
+ * not check that the inputs are unspent, nor that an output is not already
+ * elsewhere in the tree: the contract also rejects those.
  */
 export async function provePrivateTransfer(
   sk: bigint,
