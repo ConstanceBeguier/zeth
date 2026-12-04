@@ -38,7 +38,7 @@ A proof that does not match the public inputs is rejected with `InvalidProof`. T
 
 ### Merkle tree
 
-Every commitment is inserted as a leaf of a **Lean Incremental Merkle Tree** ([zk-kit `LeanIMT`](https://www.npmjs.com/package/@zk-kit/lean-imt.sol)), whose internal nodes are `Poseidon(left, right)`. Unlike a classic fixed-depth tree, its depth grows with the number of leaves, and a node without a sibling is moved up without being hashed. An insertion is therefore much cheaper: about 220k gas for a `shield` instead of about 730k with a fixed tree of depth 20.
+Every commitment is inserted as a leaf of a **Lean Incremental Merkle Tree** ([zk-kit `LeanIMT`](https://www.npmjs.com/package/@zk-kit/lean-imt.sol)), whose internal nodes are `Poseidon(left, right)`. Unlike a classic fixed-depth tree, its depth grows with the number of leaves, and a node without a sibling is moved up without being hashed. An insertion is therefore much cheaper: a fixed tree of depth 20 would add about 500k gas to each insertion, while a whole `shield`, Groth16 verification included, costs about 385k gas.
 
 - `currentRoot()` returns the current root (0 while the tree is empty), and `knownRoots(root)` tells whether `root` was the root of the tree after a transaction. Since `privateTransfer` inserts its two outputs at once, the root after its first output only is never recorded: clients must use the roots reached after whole transactions. Proofs can refer to any known root, so that a proof does not become invalid when another transaction inserts a note first.
 - `commitments(cm)` tells whether a note with this commitment was ever created. The tree itself rejects duplicate leaves.

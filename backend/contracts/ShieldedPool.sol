@@ -409,9 +409,9 @@ contract ShieldedPool {
     }
 
     /// @notice Returns the commitment of a note: cm = Poseidon(DS_CMT, pk, amount, nonce)
-    /// @dev Every field is checked first. Poseidon reduces its inputs modulo FIELD_SIZE,
-    ///      so without these checks a note of amount a could be spent as a note of amount
-    ///      a + FIELD_SIZE (same commitment), creating tokens out of nothing.
+    /// @dev Every field is checked first, as the SDK and the circuits do. Poseidon reduces
+    ///      its inputs modulo FIELD_SIZE, so without these checks a note of amount a and
+    ///      a note of amount a + FIELD_SIZE would have the same commitment.
     /// @param pk Public key of the owner, must be non-zero and smaller than FIELD_SIZE
     /// @param amount Amount of the note, must be at most MAX_AMOUNT
     /// @param nonce Nonce of the note, must be smaller than FIELD_SIZE

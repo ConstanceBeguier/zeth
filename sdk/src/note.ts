@@ -62,7 +62,7 @@ export function computeNullifier(commitment: bigint, sk: bigint): bigint {
 
 /**
  * Returns the nullifier of `note`, after checking that `sk` owns it, as the
- * contract does before spending a note. Throws an Error if `sk` is not the
+ * circuits do before spending a note. Throws an Error if `sk` is not the
  * owner's secret key.
  */
 export function computeNoteNullifier(note: Note, sk: bigint): bigint {

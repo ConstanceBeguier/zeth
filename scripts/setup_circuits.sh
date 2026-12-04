@@ -26,8 +26,9 @@ ARTIFACTS="$ROOT/circuits/artifacts"
 VERIFIERS="$ROOT/backend/contracts/verifiers"
 SNARKJS="$ROOT/node_modules/.bin/snarkjs"
 
-# Powers of Tau for circuits of up to 2^15 constraints. Its SHA-256 was computed
-# when it was pinned, after checking it with `snarkjs powersoftau verify`
+# Powers of Tau for circuits of up to 2^15 constraints. Its SHA-256 pins the file
+# downloaded when it was added, whose contributions were then checked with
+# `snarkjs powersoftau verify` (which takes hours)
 PTAU_URL="https://pse-trusted-setup-ppot.s3.eu-central-1.amazonaws.com/pot28_0080/ppot_0080_15.ptau"
 PTAU_SHA256="4a8eb5a754ed4710d6ad603c2e1a89c72325a448e4474f8694d2c71c7c272f3d"
 PTAU="$BUILD/ppot_0080_15.ptau"
