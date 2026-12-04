@@ -26,12 +26,16 @@ function artifacts(circuit: string) {
   return { wasm: file("wasm"), zkey: file("zkey") };
 }
 
-// Deploys the Poseidon libraries, the shield and unshield verifiers (unless
-// their address is given) and a pool for `tokenAddress`
+// Deploys the Poseidon libraries, the shield, unshield and private transfer
+// verifiers (unless their address is given) and a pool for `tokenAddress`
 export async function deployPool(
   ethers: HardhatEthers,
   tokenAddress: string,
-  verifiers: { shieldVerifier?: string; unshieldVerifier?: string } = {},
+  verifiers: {
+    shieldVerifier?: string;
+    unshieldVerifier?: string;
+    privateTransferVerifier?: string;
+  } = {},
 ): Promise<ShieldedPool> {
   const libraries: Record<string, string> = {};
   for (const name of ["PoseidonT3", "PoseidonT4", "PoseidonT5"]) {
@@ -44,9 +48,12 @@ export async function deployPool(
     verifiers.shieldVerifier ?? (await deploy("ShieldVerifier"));
   const unshieldVerifier =
     verifiers.unshieldVerifier ?? (await deploy("UnshieldVerifier"));
+  const privateTransferVerifier =
+    verifiers.privateTransferVerifier ??
+    (await deploy("PrivateTransferVerifier"));
   return ethers.deployContract(
     "ShieldedPool",
-    [tokenAddress, shieldVerifier, unshieldVerifier],
+    [tokenAddress, shieldVerifier, unshieldVerifier, privateTransferVerifier],
     { libraries },
   );
 }
