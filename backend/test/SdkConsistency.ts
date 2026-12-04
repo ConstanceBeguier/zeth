@@ -10,7 +10,12 @@ import type {
   MockERC20,
   ShieldedPool,
 } from "../types/ethers-contracts/index.js";
-import { deployPool } from "./helpers.js";
+import {
+  deployPool,
+  proveShieldForPool,
+  proveTransferForPool,
+  proveUnshieldForPool,
+} from "./helpers.js";
 
 const { ethers } = await network.create();
 
@@ -117,17 +122,22 @@ describe("SDK consistency with the contract", function () {
 
     expect((await checkTree()).root).to.equal(0n);
 
-    // Alice shields two notes for herself, with real encrypted notes
+    // Alice shields two notes for herself, with real encrypted notes and proofs
     const aliceNotes: [sdk.Note, sdk.Note] = [
       sdk.createNote(aliceAddress.pk, 60n),
       sdk.createNote(aliceAddress.pk, 40n),
     ];
     for (const note of aliceNotes) {
+      const encryptedNote = sdk.encryptNote(note, aliceAddress.encPk);
       await pool.shield(
         sdk.computeCommitment(note),
         note.amount,
-        sdk.encryptNote(note, aliceAddress.encPk),
-        { pk: note.pk, nonce: note.nonce },
+        encryptedNote,
+        await proveShieldForPool(
+          note,
+          ethers.hexlify(encryptedNote),
+          alice.address,
+        ),
       );
       await checkTree();
     }
@@ -137,17 +147,25 @@ describe("SDK consistency with the contract", function () {
       sdk.createNote(bobAddress.pk, 70n),
       sdk.createNote(aliceAddress.pk, 30n),
     ];
+    const encryptedNotes: [string, string] = [
+      ethers.hexlify(sdk.encryptNote(outputs[0], bobAddress.encPk)),
+      ethers.hexlify(sdk.encryptNote(outputs[1], aliceAddress.encPk)),
+    ];
+    // The SDK computes the public inputs, with Merkle proofs built from the
+    // NoteCreated events
+    const { publicInputs, proof: transferProof } = await proveTransferForPool(
+      pool,
+      aliceSk,
+      aliceNotes,
+      outputs,
+      encryptedNotes,
+    );
     await pool.privateTransfer(
-      [
-        sdk.computeNoteNullifier(aliceNotes[0], aliceSk),
-        sdk.computeNoteNullifier(aliceNotes[1], aliceSk),
-      ],
-      [sdk.computeCommitment(outputs[0]), sdk.computeCommitment(outputs[1])],
-      [
-        sdk.encryptNote(outputs[0], bobAddress.encPk),
-        sdk.encryptNote(outputs[1], aliceAddress.encPk),
-      ],
-      { sk: aliceSk, inputs: aliceNotes, outputs },
+      publicInputs.root,
+      publicInputs.nullifiers,
+      publicInputs.commitments,
+      encryptedNotes,
+      transferProof,
     );
     const tree = await checkTree();
 
@@ -171,5 +189,24 @@ describe("SDK consistency with the contract", function () {
       )
       .filter((note) => note !== null);
     expect(bobNotes).to.deep.equal([outputs[0]]);
+
+    // Bob unshields his note to his own address, with a Merkle proof built by
+    // the SDK from the NoteCreated events
+    const bobAccount = (await ethers.getSigners())[1];
+    const { root, proof: unshieldProof } = await proveUnshieldForPool(
+      pool,
+      bobNotes[0],
+      bobSk,
+      bobAccount.address,
+    );
+    await expect(
+      pool.unshield(
+        root,
+        sdk.computeNoteNullifier(bobNotes[0], bobSk),
+        bobAccount.address,
+        bobNotes[0].amount,
+        unshieldProof,
+      ),
+    ).to.changeTokenBalances(ethers, token, [pool, bobAccount], [-70n, 70n]);
   });
 });

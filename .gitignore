@@ -1,1 +1,4 @@
 node_modules/
+
+# Intermediate files of scripts/setup_circuits.sh
+circuits/build/

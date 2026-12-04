@@ -37,5 +37,5 @@
     "precoverage": "npm run build --workspace=@zeth/sdk",
     "pretypecheck": "npm run build --workspace=@zeth/sdk"
   },
-  "license": "MIT"
+  "license": "GPL-3.0-or-later"
 }

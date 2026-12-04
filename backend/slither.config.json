@@ -1,5 +1,5 @@
 {
-  "filter_paths": "node_modules",
+  "filter_paths": "node_modules|contracts/verifiers",
   "exclude_dependencies": true,
   "fail_on": "low"
 }

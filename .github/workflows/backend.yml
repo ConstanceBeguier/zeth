@@ -5,16 +5,18 @@ on:
     branches: [main]
     paths:
       - "backend/**"
-      # The backend tests use the SDK
+      # The backend tests use the SDK and the circuits' trusted setup files
       - "sdk/**"
+      - "circuits/artifacts/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/backend.yml"
   pull_request:
     paths:
       - "backend/**"
-      # The backend tests use the SDK
+      # The backend tests use the SDK and the circuits' trusted setup files
       - "sdk/**"
+      - "circuits/artifacts/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/backend.yml"

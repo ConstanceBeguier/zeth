@@ -1,9 +1,10 @@
 {
   "name": "zeth",
   "private": true,
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "workspaces": [
     "backend",
+    "circuits",
     "sdk"
   ]
 }

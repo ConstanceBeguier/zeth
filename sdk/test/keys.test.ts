@@ -90,7 +90,7 @@ describe("keys", function () {
     });
 
     it("Should give keys that agree on a shared secret", function () {
-      // What encryption will rely on: both sides compute the same secret
+      // What encryption relies on: both sides compute the same secret
       const alice = deriveEncryptionKeys(generateSecretKey());
       const bob = deriveEncryptionKeys(generateSecretKey());
       expect(x25519.getSharedSecret(alice.encSk, bob.encPk)).to.deep.equal(

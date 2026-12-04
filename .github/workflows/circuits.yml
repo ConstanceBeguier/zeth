@@ -1,0 +1,162 @@
+name: Circuits CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "circuits/**"
+      # The circuit tests use the SDK
+      - "sdk/**"
+      - "package.json"
+      - "package-lock.json"
+      - "scripts/check_circom_circuits.sh"
+      - "scripts/setup_circuits.sh"
+      - "backend/contracts/verifiers/**"
+      - ".github/workflows/circuits.yml"
+  pull_request:
+    paths:
+      - "circuits/**"
+      - "sdk/**"
+      - "package.json"
+      - "package-lock.json"
+      - "scripts/check_circom_circuits.sh"
+      - "scripts/setup_circuits.sh"
+      - "backend/contracts/verifiers/**"
+      - ".github/workflows/circuits.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: circuits
+
+env:
+  NODE_VERSION: "22"
+  CIRCOM_VERSION: "v2.2.3"
+  # SHA-256 of circom-linux-amd64 for CIRCOM_VERSION. The release publishes no
+  # checksum: this one was computed when the version was pinned, so that CI
+  # always runs exactly the same binary
+  CIRCOM_SHA256: "85342c7ff332d948df7c0c50ecf201e6129349aef550ce873f3c811b79fe53a3"
+  CIRCOMSPECT_VERSION: "0.9.0"
+
+jobs:
+  check:
+    name: Lint & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install circom
+        working-directory: .
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL -o "$HOME/.local/bin/circom" \
+            "https://github.com/iden3/circom/releases/download/${CIRCOM_VERSION}/circom-linux-amd64"
+          echo "${CIRCOM_SHA256}  $HOME/.local/bin/circom" | sha256sum --check
+          chmod +x "$HOME/.local/bin/circom"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Dependencies are installed for the whole npm workspace, from the root
+      - run: npm ci
+        working-directory: .
+
+      - name: Prettier
+        run: npm run format:check
+
+      - name: Typecheck
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: circom --version && npm test
+
+  static-analysis:
+    name: Static analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install circom
+        working-directory: .
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL -o "$HOME/.local/bin/circom" \
+            "https://github.com/iden3/circom/releases/download/${CIRCOM_VERSION}/circom-linux-amd64"
+          echo "${CIRCOM_SHA256}  $HOME/.local/bin/circom" | sha256sum --check
+          chmod +x "$HOME/.local/bin/circom"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # circomlib, which the circuits include
+      - run: npm ci
+        working-directory: .
+
+      # circomspect publishes no binary: it is built once with cargo, then cached
+      - uses: actions/cache@v4
+        id: circomspect-cache
+        with:
+          path: ~/.cargo/bin/circomspect
+          key: circomspect-${{ env.CIRCOMSPECT_VERSION }}-${{ runner.os }}
+
+      - name: Install circomspect
+        if: steps.circomspect-cache.outputs.cache-hit != 'true'
+        run: cargo install circomspect --version "${CIRCOMSPECT_VERSION}" --locked
+
+      - name: Run circom --inspect and circomspect
+        working-directory: .
+        run: scripts/check_circom_circuits.sh
+
+  artifacts:
+    name: Trusted setup artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install circom
+        working-directory: .
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL -o "$HOME/.local/bin/circom" \
+            "https://github.com/iden3/circom/releases/download/${CIRCOM_VERSION}/circom-linux-amd64"
+          echo "${CIRCOM_SHA256}  $HOME/.local/bin/circom" | sha256sum --check
+          chmod +x "$HOME/.local/bin/circom"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # snarkjs and circomlib
+      - run: npm ci
+        working-directory: .
+
+      # The Powers of Tau (36 MB) is downloaded once, then cached. The script
+      # checks its SHA-256 either way
+      - uses: actions/cache@v4
+        with:
+          path: circuits/build/ppot_0080_15.ptau
+          key: ptau-ppot_0080_15
+
+      - name: Check that circuits/artifacts/ matches the circuits
+        working-directory: .
+        run: scripts/setup_circuits.sh --check
