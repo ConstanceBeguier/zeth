@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 import { expect } from "chai";
 
 import {
+  type MerkleProof,
+  type Note,
+  type PrivateTransferProof,
   type ProvingArtifacts,
   type ShieldProof,
   type UnshieldProof,
@@ -17,10 +20,13 @@ import {
   encryptNote,
   generateSecretKey,
   hashEncryptedNote,
+  hashEncryptedNotes,
   computeCommitment,
+  provePrivateTransfer,
   proveShield,
   proveUnshield,
   toSolidityProof,
+  verifyPrivateTransferProof,
   verifyShieldProof,
   verifyUnshieldProof,
 } from "../src/index.ts";
@@ -310,6 +316,188 @@ describe("proof", function () {
           publicInputs: unshield.publicInputs,
         }),
       ).to.equal(false);
+    });
+  });
+
+  describe("private transfer", function () {
+    this.timeout(30000);
+
+    const transferArtifacts: ProvingArtifacts = {
+      wasm: artifact("private_transfer.wasm"),
+      zkey: artifact("private_transfer.zkey"),
+    };
+    const transferVerificationKey = verificationKey("private_transfer");
+
+    // Alice spends 60 + 40 and creates 70 for Bob and 30 for herself
+    const bobPk = deriveAddress(generateSecretKey()).pk;
+    const inputs: [Note, Note] = [createNote(pk, 60n), createNote(pk, 40n)];
+    const outputs: [Note, Note] = [createNote(bobPk, 70n), createNote(pk, 30n)];
+    const encryptedNotes: [Uint8Array, Uint8Array] = [
+      encryptNote(outputs[0], deriveRecipientKeys(sk).encPk),
+      encryptNote(outputs[1], deriveRecipientKeys(sk).encPk),
+    ];
+    // A tree of 5 notes, with Alice's notes at leaves 1 and 4: their Merkle
+    // proofs have different lengths
+    const other = () =>
+      computeCommitment(createNote(deriveAddress(generateSecretKey()).pk, 1n));
+    const tree = new MerkleTree([
+      other(),
+      computeCommitment(inputs[0]),
+      other(),
+      other(),
+      computeCommitment(inputs[1]),
+    ]);
+    const merkleProofs: [MerkleProof, MerkleProof] = [
+      tree.generateProof(1),
+      tree.generateProof(4),
+    ];
+    let transfer: PrivateTransferProof;
+
+    before(async function () {
+      transfer = await provePrivateTransfer(
+        sk,
+        inputs,
+        merkleProofs,
+        outputs,
+        encryptedNotes,
+        transferArtifacts,
+      );
+    });
+
+    it("Should return the public inputs the contract computes", function () {
+      expect(transfer.publicInputs).to.deep.equal({
+        root: tree.root,
+        nullifiers: inputs.map((note) => computeNoteNullifier(note, sk)),
+        commitments: outputs.map(computeCommitment),
+        encryptedNotesHash: hashEncryptedNotes(...encryptedNotes),
+      });
+    });
+
+    it("Should prove a valid transfer", async function () {
+      expect(
+        await verifyPrivateTransferProof(transferVerificationKey, transfer),
+      ).to.equal(true);
+    });
+
+    it("Should reject what the contract rejects", async function () {
+      const otherTree = new MerkleTree([
+        computeCommitment(inputs[0]),
+        computeCommitment(inputs[1]),
+      ]);
+      const tampered = {
+        ...merkleProofs[1],
+        siblings: [
+          merkleProofs[1].siblings[0] + 1n,
+          ...merkleProofs[1].siblings.slice(1),
+        ],
+      };
+      const args = (
+        changes: Partial<{
+          sk: bigint;
+          inputs: [Note, Note];
+          merkleProofs: [MerkleProof, MerkleProof];
+          outputs: [Note, Note];
+          encryptedNotes: [Uint8Array, Uint8Array];
+        }>,
+      ): Parameters<typeof provePrivateTransfer> => [
+        changes.sk ?? sk,
+        changes.inputs ?? inputs,
+        changes.merkleProofs ?? merkleProofs,
+        changes.outputs ?? outputs,
+        changes.encryptedNotes ?? encryptedNotes,
+        transferArtifacts,
+      ];
+      const cases: [Parameters<typeof provePrivateTransfer>, RegExp][] = [
+        [args({ sk: generateSecretKey() }), /does not own this note/],
+        [
+          args({
+            inputs: [inputs[0], inputs[0]],
+            merkleProofs: [merkleProofs[0], merkleProofs[0]],
+          }),
+          /spent twice/,
+        ],
+        [
+          args({ merkleProofs: [merkleProofs[1], merkleProofs[0]] }),
+          /not for this note/,
+        ],
+        [
+          args({ merkleProofs: [merkleProofs[0], tampered] }),
+          /invalid Merkle proof/,
+        ],
+        [
+          args({ merkleProofs: [merkleProofs[0], otherTree.generateProof(1)] }),
+          /same root/,
+        ],
+        [args({ outputs: [outputs[0], outputs[0]] }), /new notes/],
+        [
+          args({ outputs: [{ ...inputs[0], amount: 60n }, inputs[1]] }),
+          /new notes/,
+        ],
+        [
+          args({ outputs: [createNote(bobPk, 71n), outputs[1]] }),
+          /same total amount/,
+        ],
+        [
+          args({ outputs: [{ ...outputs[0], pk: 0n }, outputs[1]] }),
+          /public key/,
+        ],
+        [
+          args({
+            encryptedNotes: [encryptedNotes[0].slice(1), encryptedNotes[1]],
+          }),
+          /88 bytes/,
+        ],
+      ];
+      for (const [callArgs, message] of cases) {
+        let error: unknown;
+        try {
+          await provePrivateTransfer(...callArgs);
+        } catch (e) {
+          error = e;
+        }
+        expect(error, String(message)).to.be.instanceOf(Error);
+        expect((error as Error).message).to.match(message);
+      }
+    });
+
+    it("Should reject the proof for any other public input", async function () {
+      const { root, nullifiers, commitments, encryptedNotesHash } =
+        transfer.publicInputs;
+      const changed: [string, PrivateTransferProof["publicInputs"]][] = [
+        ["root", { ...transfer.publicInputs, root: root + 1n }],
+        ...[0, 1].flatMap((i) => [
+          [
+            `nullifiers[${i}]`,
+            {
+              ...transfer.publicInputs,
+              nullifiers: nullifiers.map((n, j) => (i === j ? n + 1n : n)),
+            },
+          ] as [string, PrivateTransferProof["publicInputs"]],
+          [
+            `commitments[${i}]`,
+            {
+              ...transfer.publicInputs,
+              commitments: commitments.map((c, j) => (i === j ? c + 1n : c)),
+            },
+          ] as [string, PrivateTransferProof["publicInputs"]],
+        ]),
+        [
+          "encryptedNotesHash",
+          {
+            ...transfer.publicInputs,
+            encryptedNotesHash: encryptedNotesHash + 1n,
+          },
+        ],
+      ];
+      for (const [name, publicInputs] of changed) {
+        expect(
+          await verifyPrivateTransferProof(transferVerificationKey, {
+            ...transfer,
+            publicInputs,
+          }),
+          name,
+        ).to.equal(false);
+      }
     });
   });
 

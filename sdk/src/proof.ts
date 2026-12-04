@@ -2,7 +2,7 @@
 // of each circuit's trusted setup are in circuits/artifacts.
 import { groth16 } from "snarkjs";
 
-import { hashEncryptedNote } from "./encryption.ts";
+import { hashEncryptedNote, hashEncryptedNotes } from "./encryption.ts";
 import { isFieldElement } from "./field.ts";
 import { MAX_TREE_DEPTH } from "./constants.ts";
 import { type MerkleProof, MerkleTree } from "./merkle.ts";
@@ -62,6 +62,24 @@ export interface UnshieldProof {
   publicInputs: UnshieldPublicInputs;
 }
 
+/** Public inputs of the private transfer circuit, as the contract computes them. */
+export interface PrivateTransferPublicInputs {
+  /** Root of the Merkle tree both spent notes are proven to be in */
+  root: bigint;
+  /** Nullifiers of the two spent notes */
+  nullifiers: [bigint, bigint];
+  /** Commitments of the two new notes */
+  commitments: [bigint, bigint];
+  /** hashEncryptedNotes of the two new notes' encrypted notes */
+  encryptedNotesHash: bigint;
+}
+
+/** A private transfer proof and its public inputs. */
+export interface PrivateTransferProof {
+  proof: Groth16Proof;
+  publicInputs: PrivateTransferPublicInputs;
+}
+
 /** A Groth16 proof in the format of the Solidity verifiers. */
 export interface SolidityProof {
   a: [bigint, bigint];
@@ -97,16 +115,21 @@ function addressToBigInt(address: string, name: string): bigint {
   return BigInt(address);
 }
 
+/** Value of a circuit input: a field element or an array of them. */
+type Signal = bigint | Signal[];
+
+/** Converts a circuit input to the strings snarkjs expects. */
+function toStrings(value: Signal): string | unknown[] {
+  return Array.isArray(value) ? value.map(toStrings) : String(value);
+}
+
 /** Computes a Groth16 proof of the circuit for `input`. */
 async function prove(
-  input: Record<string, bigint | bigint[]>,
+  input: Record<string, Signal>,
   artifacts: ProvingArtifacts,
 ): Promise<Groth16Proof> {
   const signals = Object.fromEntries(
-    Object.entries(input).map(([name, value]) => [
-      name,
-      Array.isArray(value) ? value.map(String) : String(value),
-    ]),
+    Object.entries(input).map(([name, value]) => [name, toStrings(value)]),
   );
   const { proof } = await groth16.fullProve(
     signals,
@@ -114,6 +137,30 @@ async function prove(
     artifacts.zkey,
   );
   return proof;
+}
+
+/**
+ * Returns the circuit inputs of `merkleProof`, the proof that `note` is in the
+ * tree: its number of siblings, its path bits and its siblings, padded with
+ * zeros to MAX_TREE_DEPTH. Throws an Error if the proof is not for this note
+ * or is invalid (including more than MAX_TREE_DEPTH siblings).
+ */
+function merkleProofInputs(note: Note, merkleProof: MerkleProof) {
+  if (merkleProof.leaf !== computeCommitment(note)) {
+    throw new Error("the Merkle proof is not for this note");
+  }
+  if (!MerkleTree.verifyProof(merkleProof)) {
+    throw new Error("invalid Merkle proof");
+  }
+  const { siblings } = merkleProof;
+  return {
+    depth: BigInt(siblings.length),
+    index: BigInt(merkleProof.index),
+    siblings: [
+      ...siblings,
+      ...Array<bigint>(MAX_TREE_DEPTH - siblings.length).fill(0n),
+    ],
+  };
 }
 
 /**
@@ -201,33 +248,15 @@ export async function proveUnshield(
   artifacts: ProvingArtifacts,
 ): Promise<UnshieldProof> {
   const nullifier = computeNoteNullifier(note, sk);
-  if (merkleProof.leaf !== computeCommitment(note)) {
-    throw new Error("the Merkle proof is not for this note");
-  }
-  // Also rejects more than MAX_TREE_DEPTH siblings
-  if (!MerkleTree.verifyProof(merkleProof)) {
-    throw new Error("invalid Merkle proof");
-  }
+  const merkleInputs = merkleProofInputs(note, merkleProof);
   const publicInputs: UnshieldPublicInputs = {
     root: merkleProof.root,
     nullifier,
     amount: note.amount,
     receiver: addressToBigInt(receiver, "receiver"),
   };
-  const { siblings } = merkleProof;
   const proof = await prove(
-    {
-      ...publicInputs,
-      sk,
-      nonce: note.nonce,
-      depth: BigInt(siblings.length),
-      index: BigInt(merkleProof.index),
-      // The circuit takes MAX_TREE_DEPTH siblings: padded with zeros
-      siblings: [
-        ...siblings,
-        ...Array<bigint>(MAX_TREE_DEPTH - siblings.length).fill(0n),
-      ],
-    },
+    { ...publicInputs, sk, nonce: note.nonce, ...merkleInputs },
     artifacts,
   );
   return { proof, publicInputs };
@@ -244,4 +273,98 @@ export async function verifyUnshieldProof(
 ): Promise<boolean> {
   const { root, nullifier, amount, receiver } = publicInputs;
   return verify(verificationKey, [root, nullifier, amount, receiver], proof);
+}
+
+/**
+ * Proves that `sk` owns `inputs`, that `merkleProofs` (from
+ * MerkleTree.generateProof, for the same root) show they are in the tree, and
+ * that `outputs` have the same total amount. Binds `encryptedNotes`, the
+ * outputs' encrypted notes, in this order. The contract accepts the proof only
+ * if the root is one of its known roots. Throws if the contract would reject
+ * the transfer: `sk` does not own an input, the same note is spent twice,
+ * invalid note or key, Merkle proofs that are invalid, not for these notes or
+ * for different roots, two equal outputs or an output equal to an input,
+ * unbalanced amounts, or encrypted notes that are not 88 bytes long.
+ */
+export async function provePrivateTransfer(
+  sk: bigint,
+  inputs: [Note, Note],
+  merkleProofs: [MerkleProof, MerkleProof],
+  outputs: [Note, Note],
+  encryptedNotes: [Uint8Array, Uint8Array],
+  artifacts: ProvingArtifacts,
+): Promise<PrivateTransferProof> {
+  const nullifiers: [bigint, bigint] = [
+    computeNoteNullifier(inputs[0], sk),
+    computeNoteNullifier(inputs[1], sk),
+  ];
+  if (nullifiers[0] === nullifiers[1]) {
+    throw new Error("the same note cannot be spent twice");
+  }
+  const merkleInputs = [
+    merkleProofInputs(inputs[0], merkleProofs[0]),
+    merkleProofInputs(inputs[1], merkleProofs[1]),
+  ];
+  if (merkleProofs[0].root !== merkleProofs[1].root) {
+    throw new Error("the Merkle proofs must be for the same root");
+  }
+  const commitments: [bigint, bigint] = [
+    computeCommitment(outputs[0]),
+    computeCommitment(outputs[1]),
+  ];
+  // The contract rejects a commitment that is already in the tree
+  if (
+    commitments[0] === commitments[1] ||
+    commitments.some((commitment) =>
+      merkleProofs.some((merkleProof) => merkleProof.leaf === commitment),
+    )
+  ) {
+    throw new Error("the outputs must be new notes");
+  }
+  if (
+    inputs[0].amount + inputs[1].amount !==
+    outputs[0].amount + outputs[1].amount
+  ) {
+    throw new RangeError("inputs and outputs must have the same total amount");
+  }
+  const publicInputs: PrivateTransferPublicInputs = {
+    root: merkleProofs[0].root,
+    nullifiers,
+    commitments,
+    encryptedNotesHash: hashEncryptedNotes(...encryptedNotes),
+  };
+  const proof = await prove(
+    {
+      ...publicInputs,
+      sk,
+      inAmounts: inputs.map((note) => note.amount),
+      inNonces: inputs.map((note) => note.nonce),
+      inDepths: merkleInputs.map((merkle) => merkle.depth),
+      inIndexes: merkleInputs.map((merkle) => merkle.index),
+      inSiblings: merkleInputs.map((merkle) => merkle.siblings),
+      outPks: outputs.map((note) => note.pk),
+      outAmounts: outputs.map((note) => note.amount),
+      outNonces: outputs.map((note) => note.nonce),
+    },
+    artifacts,
+  );
+  return { proof, publicInputs };
+}
+
+/**
+ * Returns whether `proof` is a valid private transfer proof for
+ * `publicInputs`, as the verifier contract does. It does not check that the
+ * root is one the contract knows, nor that the nullifiers have not been
+ * revealed.
+ */
+export async function verifyPrivateTransferProof(
+  verificationKey: VerificationKey,
+  { proof, publicInputs }: PrivateTransferProof,
+): Promise<boolean> {
+  const { root, nullifiers, commitments, encryptedNotesHash } = publicInputs;
+  return verify(
+    verificationKey,
+    [root, ...nullifiers, ...commitments, encryptedNotesHash],
+    proof,
+  );
 }
