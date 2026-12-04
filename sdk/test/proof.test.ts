@@ -6,8 +6,11 @@ import { expect } from "chai";
 import {
   type ProvingArtifacts,
   type ShieldProof,
+  type UnshieldProof,
   type VerificationKey,
   FIELD_SIZE,
+  MerkleTree,
+  computeNoteNullifier,
   createNote,
   deriveAddress,
   deriveRecipientKeys,
@@ -16,8 +19,10 @@ import {
   hashEncryptedNote,
   computeCommitment,
   proveShield,
+  proveUnshield,
   toSolidityProof,
   verifyShieldProof,
+  verifyUnshieldProof,
 } from "../src/index.ts";
 
 // Trusted setup files of the circuits
@@ -29,15 +34,19 @@ function artifact(file: string): string {
 const SHIELD_WASM = artifact("shield.wasm");
 const SHIELD_ZKEY = artifact("shield.zkey");
 const DEPOSITOR = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+const RECEIVER = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+
+// Reads a verification key from circuits/artifacts
+function verificationKey(circuit: string): VerificationKey {
+  return JSON.parse(readFileSync(artifact(`${circuit}.vkey.json`), "utf8"));
+}
 
 describe("proof", function () {
   const shieldArtifacts: ProvingArtifacts = {
     wasm: SHIELD_WASM,
     zkey: SHIELD_ZKEY,
   };
-  const shieldVerificationKey: VerificationKey = JSON.parse(
-    readFileSync(artifact("shield.vkey.json"), "utf8"),
-  );
+  const shieldVerificationKey = verificationKey("shield");
 
   const sk = generateSecretKey();
   const { pk } = deriveAddress(sk);
@@ -160,6 +169,145 @@ describe("proof", function () {
         await verifyShieldProof(shieldVerificationKey, {
           ...shield,
           publicInputs,
+        }),
+      ).to.equal(false);
+    });
+  });
+
+  describe("unshield", function () {
+    // Proving can exceed Mocha's default timeout (2 s) on a slow machine
+    this.timeout(30000);
+
+    const unshieldArtifacts: ProvingArtifacts = {
+      wasm: artifact("unshield.wasm"),
+      zkey: artifact("unshield.zkey"),
+    };
+    const unshieldVerificationKey = verificationKey("unshield");
+
+    // A tree of 5 notes, with Alice's note at leaf 2
+    const others = Array.from({ length: 4 }, () =>
+      computeCommitment(createNote(deriveAddress(generateSecretKey()).pk, 1n)),
+    );
+    const tree = new MerkleTree([
+      ...others.slice(0, 2),
+      computeCommitment(note),
+      ...others.slice(2),
+    ]);
+    const merkleProof = tree.generateProof(2);
+    let unshield: UnshieldProof;
+
+    before(async function () {
+      unshield = await proveUnshield(
+        note,
+        sk,
+        merkleProof,
+        RECEIVER,
+        unshieldArtifacts,
+      );
+    });
+
+    it("Should return the public inputs the contract computes", function () {
+      expect(unshield.publicInputs).to.deep.equal({
+        root: tree.root,
+        nullifier: computeNoteNullifier(note, sk),
+        amount: 100n,
+        receiver: BigInt(RECEIVER),
+      });
+    });
+
+    it("Should prove a valid unshield", async function () {
+      expect(
+        await verifyUnshieldProof(unshieldVerificationKey, unshield),
+      ).to.equal(true);
+    });
+
+    it("Should prove a note alone in its tree", async function () {
+      // One leaf: depth 0, no sibling, and the root is the leaf
+      const proof = await proveUnshield(
+        note,
+        sk,
+        new MerkleTree([computeCommitment(note)]).generateProof(0),
+        RECEIVER,
+        unshieldArtifacts,
+      );
+      expect(
+        await verifyUnshieldProof(unshieldVerificationKey, proof),
+      ).to.equal(true);
+    });
+
+    it("Should reject what the contract rejects", async function () {
+      const otherSk = generateSecretKey();
+      const tamperedProof = {
+        ...merkleProof,
+        siblings: [
+          merkleProof.siblings[0] + 1n,
+          ...merkleProof.siblings.slice(1),
+        ],
+      };
+      const cases: [Parameters<typeof proveUnshield>, RegExp][] = [
+        [
+          [note, otherSk, merkleProof, RECEIVER, unshieldArtifacts],
+          /does not own this note/,
+        ],
+        [
+          [note, sk, tree.generateProof(0), RECEIVER, unshieldArtifacts],
+          /not for this note/,
+        ],
+        [
+          [note, sk, tamperedProof, RECEIVER, unshieldArtifacts],
+          /invalid Merkle proof/,
+        ],
+        [
+          [note, sk, merkleProof, "0x1234", unshieldArtifacts],
+          /invalid receiver address/,
+        ],
+        [
+          [
+            note,
+            sk,
+            merkleProof,
+            "0x0000000000000000000000000000000000000000",
+            unshieldArtifacts,
+          ],
+          /invalid receiver address/,
+        ],
+      ];
+      for (const [args, message] of cases) {
+        let error: unknown;
+        try {
+          await proveUnshield(...args);
+        } catch (e) {
+          error = e;
+        }
+        expect(error, String(message)).to.be.instanceOf(Error);
+        expect((error as Error).message).to.match(message);
+      }
+    });
+
+    it("Should reject the proof for any other public input", async function () {
+      // In particular, a pending unshield cannot be replayed to another
+      // receiver
+      for (const name of ["root", "nullifier", "amount", "receiver"] as const) {
+        const publicInputs = {
+          ...unshield.publicInputs,
+          [name]: unshield.publicInputs[name] + 1n,
+        };
+        expect(
+          await verifyUnshieldProof(unshieldVerificationKey, {
+            ...unshield,
+            publicInputs,
+          }),
+          name,
+        ).to.equal(false);
+      }
+    });
+
+    it("Should reject a shield proof", async function () {
+      // Each circuit has its own verification key
+      expect(
+        await verifyUnshieldProof(unshieldVerificationKey, {
+          proof: shield.proof,
+          publicInputs: unshield.publicInputs,
         }),
       ).to.equal(false);
     });

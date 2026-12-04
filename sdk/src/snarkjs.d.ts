@@ -11,7 +11,7 @@ declare module "snarkjs" {
   export const groth16: {
     /** Computes the witness of `input`, then a Groth16 proof. */
     fullProve(
-      input: Record<string, string>,
+      input: Record<string, string | string[]>,
       wasm: string | Uint8Array,
       zkey: string | Uint8Array,
     ): Promise<{ proof: SnarkjsProof; publicSignals: string[] }>;

@@ -4,7 +4,9 @@ import { groth16 } from "snarkjs";
 
 import { hashEncryptedNote } from "./encryption.ts";
 import { isFieldElement } from "./field.ts";
-import { type Note, computeCommitment } from "./note.ts";
+import { MAX_TREE_DEPTH } from "./constants.ts";
+import { type MerkleProof, MerkleTree } from "./merkle.ts";
+import { type Note, computeCommitment, computeNoteNullifier } from "./note.ts";
 
 /** A Groth16 proof, in the snarkjs format. */
 export interface Groth16Proof {
@@ -44,7 +46,23 @@ export interface ShieldProof {
   publicInputs: ShieldPublicInputs;
 }
 
-/** A Groth16 proof in the format of the Solidity verifiers (`ShieldProof`). */
+/** Public inputs of the unshield circuit, as the contract computes them. */
+export interface UnshieldPublicInputs {
+  /** Root of the Merkle tree the note is proven to be in */
+  root: bigint;
+  nullifier: bigint;
+  amount: bigint;
+  /** Address receiving the tokens, as a number */
+  receiver: bigint;
+}
+
+/** An unshield proof and its public inputs. */
+export interface UnshieldProof {
+  proof: Groth16Proof;
+  publicInputs: UnshieldPublicInputs;
+}
+
+/** A Groth16 proof in the format of the Solidity verifiers. */
 export interface SolidityProof {
   a: [bigint, bigint];
   b: [[bigint, bigint], [bigint, bigint]];
@@ -68,14 +86,58 @@ export function toSolidityProof(proof: Groth16Proof): SolidityProof {
   };
 }
 
-/** Returns the public inputs in the circuit's order, as snarkjs expects them. */
-function shieldPublicSignals(inputs: ShieldPublicInputs): string[] {
-  return [
-    inputs.commitment,
-    inputs.amount,
-    inputs.encryptedNoteHash,
-    inputs.depositor,
-  ].map(String);
+/**
+ * Returns `address` as a number. Throws a RangeError unless it is a non-zero
+ * address: `0x` followed by 40 hexadecimal digits.
+ */
+function addressToBigInt(address: string, name: string): bigint {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address) || BigInt(address) === 0n) {
+    throw new RangeError(`invalid ${name} address: ${address}`);
+  }
+  return BigInt(address);
+}
+
+/** Computes a Groth16 proof of the circuit for `input`. */
+async function prove(
+  input: Record<string, bigint | bigint[]>,
+  artifacts: ProvingArtifacts,
+): Promise<Groth16Proof> {
+  const signals = Object.fromEntries(
+    Object.entries(input).map(([name, value]) => [
+      name,
+      Array.isArray(value) ? value.map(String) : String(value),
+    ]),
+  );
+  const { proof } = await groth16.fullProve(
+    signals,
+    artifacts.wasm,
+    artifacts.zkey,
+  );
+  return proof;
+}
+
+/**
+ * Returns whether `proof` is valid for `publicInputs` (in the circuit's
+ * order), as the verifier contracts do: public inputs that are not field
+ * elements and malformed proofs are rejected.
+ */
+async function verify(
+  verificationKey: VerificationKey,
+  publicInputs: bigint[],
+  proof: Groth16Proof,
+): Promise<boolean> {
+  if (!publicInputs.every(isFieldElement)) {
+    return false;
+  }
+  try {
+    return await groth16.verify(
+      verificationKey,
+      publicInputs.map(String),
+      proof,
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -93,47 +155,93 @@ export async function proveShield(
   if (note.amount === 0n) {
     throw new RangeError("a shield's amount must not be 0");
   }
-  if (!/^0x[0-9a-fA-F]{40}$/.test(depositor)) {
-    throw new RangeError(`invalid depositor address: ${depositor}`);
-  }
   const publicInputs: ShieldPublicInputs = {
     commitment: computeCommitment(note),
     amount: note.amount,
     encryptedNoteHash: hashEncryptedNote(encryptedNote),
-    depositor: BigInt(depositor),
+    depositor: addressToBigInt(depositor, "depositor"),
   };
-  const input = { ...publicInputs, pk: note.pk, nonce: note.nonce };
-  const { proof } = await groth16.fullProve(
-    Object.fromEntries(
-      Object.entries(input).map(([name, value]) => [name, String(value)]),
-    ),
-    artifacts.wasm,
-    artifacts.zkey,
+  const proof = await prove(
+    { ...publicInputs, pk: note.pk, nonce: note.nonce },
+    artifacts,
   );
   return { proof, publicInputs };
 }
 
 /**
  * Returns whether `proof` is a valid shield proof for `publicInputs`, as the
- * verifier contract does: public inputs that are not field elements and
- * malformed proofs are rejected. The other checks of ShieldedPool.shield (for
+ * verifier contract does. The other checks of ShieldedPool.shield (for
  * example, a non-zero amount) are not repeated.
  */
 export async function verifyShieldProof(
   verificationKey: VerificationKey,
   { proof, publicInputs }: ShieldProof,
 ): Promise<boolean> {
-  const values = Object.values(publicInputs) as bigint[];
-  if (!values.every(isFieldElement)) {
-    return false;
+  const { commitment, amount, encryptedNoteHash, depositor } = publicInputs;
+  return verify(
+    verificationKey,
+    [commitment, amount, encryptedNoteHash, depositor],
+    proof,
+  );
+}
+
+/**
+ * Proves that `sk` owns `note`, that `merkleProof` (from
+ * MerkleTree.generateProof) shows it is in the tree, and binds `receiver`.
+ * The contract accepts the proof only if `merkleProof.root` is one of its
+ * known roots. Throws if the contract would reject the unshield: `sk` does not
+ * own the note, invalid note or key, Merkle proof that is not for this note or
+ * is invalid, or invalid receiver address.
+ */
+export async function proveUnshield(
+  note: Note,
+  sk: bigint,
+  merkleProof: MerkleProof,
+  receiver: string,
+  artifacts: ProvingArtifacts,
+): Promise<UnshieldProof> {
+  const nullifier = computeNoteNullifier(note, sk);
+  if (merkleProof.leaf !== computeCommitment(note)) {
+    throw new Error("the Merkle proof is not for this note");
   }
-  try {
-    return await groth16.verify(
-      verificationKey,
-      shieldPublicSignals(publicInputs),
-      proof,
-    );
-  } catch {
-    return false;
+  // Also rejects more than MAX_TREE_DEPTH siblings
+  if (!MerkleTree.verifyProof(merkleProof)) {
+    throw new Error("invalid Merkle proof");
   }
+  const publicInputs: UnshieldPublicInputs = {
+    root: merkleProof.root,
+    nullifier,
+    amount: note.amount,
+    receiver: addressToBigInt(receiver, "receiver"),
+  };
+  const { siblings } = merkleProof;
+  const proof = await prove(
+    {
+      ...publicInputs,
+      sk,
+      nonce: note.nonce,
+      depth: BigInt(siblings.length),
+      index: BigInt(merkleProof.index),
+      // The circuit takes MAX_TREE_DEPTH siblings: padded with zeros
+      siblings: [
+        ...siblings,
+        ...Array<bigint>(MAX_TREE_DEPTH - siblings.length).fill(0n),
+      ],
+    },
+    artifacts,
+  );
+  return { proof, publicInputs };
+}
+
+/**
+ * Returns whether `proof` is a valid unshield proof for `publicInputs`, as the
+ * verifier contract does. It does not check that the root is one the contract
+ * knows, nor that the nullifier has not been revealed.
+ */
+export async function verifyUnshieldProof(
+  verificationKey: VerificationKey,
+  { proof, publicInputs }: UnshieldProof,
+): Promise<boolean> {
+  const { root, nullifier, amount, receiver } = publicInputs;
+  return verify(verificationKey, [root, nullifier, amount, receiver], proof);
 }
