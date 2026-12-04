@@ -8,7 +8,11 @@ import type {
 } from "../types/ethers-contracts/index.js";
 import type { SolidityProof } from "@zeth/sdk";
 
-import { deployPool, proveShieldForPool } from "./helpers.js";
+import {
+  deployPool,
+  proveShieldForPool,
+  proveUnshieldForPool,
+} from "./helpers.js";
 
 const { ethers, networkHelpers } = await network.create();
 
@@ -23,17 +27,16 @@ const BOB_SK = 222n;
 
 type Note = { pk: bigint; amount: bigint; nonce: bigint };
 
-// Private inputs of the transfer and unshield proofs (in clear for now)
+// Private inputs of the transfer proof (in clear for now)
 type PrivateTransferProof = {
   sk: bigint;
   inputs: [Note, Note];
   outputs: [Note, Note];
 };
-type UnshieldProof = { sk: bigint; note: Note };
 
-// A shield proof that is not a valid proof, for tests where the contract must
+// A Groth16 proof that is not a valid proof, for tests where the contract must
 // reject the public inputs before verifying the proof
-const INVALID_SHIELD_PROOF: SolidityProof = {
+const INVALID_PROOF: SolidityProof = {
   a: [1n, 2n],
   b: [
     [3n, 4n],
@@ -131,9 +134,13 @@ describe("ShieldedPool", function () {
   }
 
   describe("deployment", function () {
-    it("Should store the token and shield verifier addresses", async function () {
+    it("Should store the token and verifier addresses", async function () {
       expect(await pool.TOKEN()).to.equal(await token.getAddress());
       expect(await pool.SHIELD_VERIFIER()).to.not.equal(ethers.ZeroAddress);
+      expect(await pool.UNSHIELD_VERIFIER()).to.not.equal(ethers.ZeroAddress);
+      expect(await pool.UNSHIELD_VERIFIER()).to.not.equal(
+        await pool.SHIELD_VERIFIER(),
+      );
     });
 
     it("Should revert if the token is the zero address", async function () {
@@ -142,11 +149,15 @@ describe("ShieldedPool", function () {
       ).to.be.revertedWithCustomError(pool, "ZeroAddress");
     });
 
-    it("Should revert if the shield verifier is the zero address", async function () {
-      await expect(
-        deployPool(ethers, await token.getAddress(), ethers.ZeroAddress),
-      ).to.be.revertedWithCustomError(pool, "ZeroAddress");
-    });
+    for (const verifier of ["shieldVerifier", "unshieldVerifier"]) {
+      it(`Should revert if the ${verifier} is the zero address`, async function () {
+        await expect(
+          deployPool(ethers, await token.getAddress(), {
+            [verifier]: ethers.ZeroAddress,
+          }),
+        ).to.be.revertedWithCustomError(pool, "ZeroAddress");
+      });
+    }
   });
 
   describe("keys and nullifiers", function () {
@@ -260,11 +271,7 @@ describe("ShieldedPool", function () {
     it("Should revert if the amount is 0", async function () {
       // The SDK refuses to prove a shield of 0: the contract checks it first
       await expect(
-        shield(
-          { pk: alicePk, amount: 0n, nonce: 1n },
-          alice,
-          INVALID_SHIELD_PROOF,
-        ),
+        shield({ pk: alicePk, amount: 0n, nonce: 1n }, alice, INVALID_PROOF),
       ).to.be.revertedWithCustomError(pool, "InvalidAmount");
     });
 
@@ -277,14 +284,14 @@ describe("ShieldedPool", function () {
           await commitmentOf(note),
           MAX_AMOUNT + 1n,
           randomEncryptedNote(),
-          INVALID_SHIELD_PROOF,
+          INVALID_PROOF,
         ),
       ).to.be.revertedWithCustomError(pool, "InvalidAmount");
     });
 
     it("Should revert if the commitment is 0", async function () {
       await expect(
-        pool.shield(0n, 100n, randomEncryptedNote(), INVALID_SHIELD_PROOF),
+        pool.shield(0n, 100n, randomEncryptedNote(), INVALID_PROOF),
       ).to.be.revertedWithCustomError(pool, "InvalidCommitment");
     });
 
@@ -310,7 +317,7 @@ describe("ShieldedPool", function () {
           shield(
             { pk: alicePk, amount: 100n, nonce: 1n },
             alice,
-            INVALID_SHIELD_PROOF,
+            INVALID_PROOF,
             ethers.hexlify(ethers.randomBytes(size)),
           ),
         ).to.be.revertedWithCustomError(pool, "InvalidEncryptedNote");
@@ -319,11 +326,7 @@ describe("ShieldedPool", function () {
 
     it("Should reject an invalid proof", async function () {
       await expect(
-        shield(
-          { pk: alicePk, amount: 100n, nonce: 1n },
-          alice,
-          INVALID_SHIELD_PROOF,
-        ),
+        shield({ pk: alicePk, amount: 100n, nonce: 1n }, alice, INVALID_PROOF),
       ).to.be.revertedWithCustomError(pool, "InvalidProof");
     });
 
@@ -390,7 +393,7 @@ describe("ShieldedPool", function () {
       await shield(note);
 
       await expect(
-        shield(note, alice, INVALID_SHIELD_PROOF),
+        shield(note, alice, INVALID_PROOF),
       ).to.be.revertedWithCustomError(pool, "DuplicateCommitment");
     });
 
@@ -1046,23 +1049,27 @@ describe("ShieldedPool", function () {
       await shield(aliceNote);
     });
 
-    // Spends `note` with Alice's secret key (unless `sk` is given) and sends
-    // its amount to `receiver`. The public inputs (nullifier and amount) are
-    // computed from these valid values, as an honest client would. By default
-    // the proof uses the same values; a test can send another `proof` to check
-    // that the contract rejects it.
+    // Unshields `note`, owned by Alice, to `receiver`, from `from` (Alice by
+    // default). The public inputs (root, nullifier and amount) are computed
+    // from this valid note, as an honest client would. By default the proof is
+    // a valid Groth16 proof for these public inputs; a test can send another
+    // `proof` to check that the contract rejects it.
     async function unshield(
       note: Note,
       receiver: string,
-      sk = ALICE_SK,
-      proof: UnshieldProof = { sk, note },
+      from = alice,
+      proof?: SolidityProof,
     ) {
-      return pool.unshield(
-        await nullifierOf(note, sk),
-        receiver,
-        note.amount,
-        proof,
-      );
+      const valid = await proveUnshieldForPool(pool, note, ALICE_SK, receiver);
+      return pool
+        .connect(from)
+        .unshield(
+          valid.root,
+          await nullifierOf(note, ALICE_SK),
+          receiver,
+          note.amount,
+          proof ?? valid.proof,
+        );
     }
 
     it("Should send the note's amount to the receiver and emit events", async function () {
@@ -1085,16 +1092,114 @@ describe("ShieldedPool", function () {
       expect(await pool.nullifiers(nullifier)).to.equal(true);
     });
 
-    it("Should let anyone who knows the secret key spend the note", async function () {
-      // The secret key is public for now: Bob can steal Alice's note
+    it("Should let anyone send a valid proof, to its receiver only", async function () {
+      // Bob relays Alice's unshield to Carol: the tokens still go to Carol
+      await expect(
+        unshield(aliceNote, carol.address, bob),
+      ).to.changeTokenBalances(ethers, token, [pool, carol], [-100n, 100n]);
+    });
+
+    it("Should reject a pending unshield replayed to another receiver", async function () {
+      // Bob copies Alice's pending transaction with himself as the receiver:
+      // the receiver is a public input of the proof
+      const { root, proof } = await proveUnshieldForPool(
+        pool,
+        aliceNote,
+        ALICE_SK,
+        carol.address,
+      );
+
       await expect(
         pool
           .connect(bob)
-          .unshield(await nullifierOf(aliceNote, ALICE_SK), bob.address, 100n, {
-            sk: ALICE_SK,
-            note: aliceNote,
-          }),
-      ).to.changeTokenBalances(ethers, token, [pool, bob], [-100n, 100n]);
+          .unshield(
+            root,
+            await nullifierOf(aliceNote, ALICE_SK),
+            bob.address,
+            100n,
+            proof,
+          ),
+      ).to.be.revertedWithCustomError(pool, "InvalidProof");
+    });
+
+    it("Should accept a proof for an older root", async function () {
+      // Alice proves against the current root, then another note is shielded
+      // before her transaction: her root is no longer the current one
+      const { root, proof } = await proveUnshieldForPool(
+        pool,
+        aliceNote,
+        ALICE_SK,
+        carol.address,
+      );
+      await shield({ pk: bobPk, amount: 10n, nonce: 2n }, bob);
+      expect(await pool.currentRoot()).to.not.equal(root);
+
+      await expect(
+        pool.unshield(
+          root,
+          await nullifierOf(aliceNote, ALICE_SK),
+          carol.address,
+          100n,
+          proof,
+        ),
+      ).to.changeTokenBalances(ethers, token, [pool, carol], [-100n, 100n]);
+    });
+
+    it("Should reject a root the tree never had", async function () {
+      const { root, proof } = await proveUnshieldForPool(
+        pool,
+        aliceNote,
+        ALICE_SK,
+        carol.address,
+      );
+
+      await expect(
+        pool.unshield(
+          root + 1n,
+          await nullifierOf(aliceNote, ALICE_SK),
+          carol.address,
+          100n,
+          proof,
+        ),
+      ).to.be.revertedWithCustomError(pool, "UnknownRoot");
+    });
+
+    it("Should reject an invalid proof", async function () {
+      await expect(
+        unshield(aliceNote, carol.address, alice, INVALID_PROOF),
+      ).to.be.revertedWithCustomError(pool, "InvalidProof");
+    });
+
+    it("Should revert if the public amount is not the note's amount", async function () {
+      const { root, proof } = await proveUnshieldForPool(
+        pool,
+        aliceNote,
+        ALICE_SK,
+        alice.address,
+      );
+
+      await expect(
+        pool.unshield(
+          root,
+          await nullifierOf(aliceNote, ALICE_SK),
+          alice.address,
+          50n,
+          proof,
+        ),
+      ).to.be.revertedWithCustomError(pool, "InvalidProof");
+    });
+
+    it("Should revert if the public nullifier is not the note's", async function () {
+      const { root, proof } = await proveUnshieldForPool(
+        pool,
+        aliceNote,
+        ALICE_SK,
+        alice.address,
+      );
+
+      await expect(
+        pool.unshield(root, 123n, alice.address, 100n, proof),
+      ).to.be.revertedWithCustomError(pool, "InvalidProof");
     });
 
     it("Should revert when unshielding the same note twice", async function () {
@@ -1108,38 +1213,51 @@ describe("ShieldedPool", function () {
     it("Should reject an already revealed nullifier whatever the proof", async function () {
       await unshield(aliceNote, alice.address);
 
-      // Bob's key cannot spend Alice's note: the proof would fail, but the
-      // public nullifier is rejected first
       await expect(
-        pool.unshield(
-          await nullifierOf(aliceNote, ALICE_SK),
-          bob.address,
-          100n,
-          { sk: BOB_SK, note: aliceNote },
-        ),
+        unshield(aliceNote, alice.address, alice, INVALID_PROOF),
       ).to.be.revertedWithCustomError(pool, "AlreadySpent");
     });
 
     it("Should reject a nullifier that is not a field element whatever the proof", async function () {
       await expect(
         pool.unshield(
+          await pool.currentRoot(),
           (await nullifierOf(aliceNote, ALICE_SK)) + FIELD_SIZE,
           alice.address,
           100n,
-          { sk: BOB_SK, note: aliceNote },
+          INVALID_PROOF,
         ),
       ).to.be.revertedWithCustomError(pool, "InvalidNullifier");
     });
 
     it("Should reject an amount greater than 2^64 - 1 whatever the proof", async function () {
+      // 100 + FIELD_SIZE is the same field element as 100: without the amount
+      // check, a valid proof for 100 tokens could withdraw 100 + FIELD_SIZE
+      for (const amount of [MAX_AMOUNT + 1n, 100n + FIELD_SIZE]) {
+        await expect(
+          pool.unshield(
+            await pool.currentRoot(),
+            await nullifierOf(aliceNote, ALICE_SK),
+            alice.address,
+            amount,
+            INVALID_PROOF,
+          ),
+        ).to.be.revertedWithCustomError(pool, "InvalidAmount");
+      }
+    });
+
+    it("Should revert if the receiver is the zero address", async function () {
+      // The SDK refuses to prove for the zero address: the contract checks it
+      // first
       await expect(
         pool.unshield(
+          await pool.currentRoot(),
           await nullifierOf(aliceNote, ALICE_SK),
-          alice.address,
-          MAX_AMOUNT + 1n,
-          { sk: BOB_SK, note: aliceNote },
+          ethers.ZeroAddress,
+          100n,
+          INVALID_PROOF,
         ),
-      ).to.be.revertedWithCustomError(pool, "InvalidAmount");
+      ).to.be.revertedWithCustomError(pool, "ZeroAddress");
     });
 
     it("Should revert when unshielding a note already spent by a transfer", async function () {
@@ -1177,91 +1295,6 @@ describe("ShieldedPool", function () {
         [pool, carol],
         [0n, 0n],
       );
-    });
-
-    it("Should revert if the secret key does not own the note", async function () {
-      await expect(
-        unshield(aliceNote, bob.address, BOB_SK),
-      ).to.be.revertedWithCustomError(pool, "NotOwner");
-    });
-
-    it("Should revert if the public amount is not the note's amount", async function () {
-      await expect(
-        pool.unshield(
-          await nullifierOf(aliceNote, ALICE_SK),
-          alice.address,
-          50n,
-          { sk: ALICE_SK, note: aliceNote },
-        ),
-      ).to.be.revertedWithCustomError(pool, "InvalidProof");
-    });
-
-    it("Should revert if the public nullifier does not match the proof", async function () {
-      await expect(
-        pool.unshield(123n, alice.address, 100n, {
-          sk: ALICE_SK,
-          note: aliceNote,
-        }),
-      ).to.be.revertedWithCustomError(pool, "InvalidProof");
-    });
-
-    it("Should revert if the note does not exist", async function () {
-      // Alice has no note of 100 tokens with nonce 99
-      await expect(
-        unshield({ ...aliceNote, nonce: 99n }, alice.address),
-      ).to.be.revertedWithCustomError(pool, "UnknownNote");
-    });
-
-    it("Should revert if the secret key is not smaller than the field size", async function () {
-      await expect(
-        unshield(aliceNote, alice.address, ALICE_SK, {
-          sk: FIELD_SIZE,
-          note: aliceNote,
-        }),
-      ).to.be.revertedWithCustomError(pool, "InvalidSecretKey");
-    });
-
-    it("Should revert if the nonce is not smaller than the field size", async function () {
-      // 1 + FIELD_SIZE has the same commitment as 1 (Poseidon works modulo FIELD_SIZE)
-      await expect(
-        unshield(aliceNote, alice.address, ALICE_SK, {
-          sk: ALICE_SK,
-          note: { ...aliceNote, nonce: 1n + FIELD_SIZE },
-        }),
-      ).to.be.revertedWithCustomError(pool, "InvalidNonce");
-    });
-
-    it("Should revert if the public amount is greater than 2^64 - 1", async function () {
-      // 100 + FIELD_SIZE has the same commitment as 100: without the amount
-      // check, the pool would send 100 + FIELD_SIZE tokens. The public input
-      // check rejects it before the proof is looked at
-      await expect(
-        pool.unshield(
-          await nullifierOf(aliceNote, ALICE_SK),
-          alice.address,
-          100n + FIELD_SIZE,
-          { sk: ALICE_SK, note: { ...aliceNote, amount: 100n + FIELD_SIZE } },
-        ),
-      ).to.be.revertedWithCustomError(pool, "InvalidAmount");
-    });
-
-    it("Should revert if the proof's note amount is greater than 2^64 - 1", async function () {
-      // The public inputs are valid; only the proof's note amount is shifted
-      // by FIELD_SIZE: the amount check of the proof must reject it
-      await expect(
-        pool.unshield(
-          await nullifierOf(aliceNote, ALICE_SK),
-          alice.address,
-          100n,
-          { sk: ALICE_SK, note: { ...aliceNote, amount: 100n + FIELD_SIZE } },
-        ),
-      ).to.be.revertedWithCustomError(pool, "InvalidAmount");
-    });
-
-    it("Should revert if the receiver is the zero address", async function () {
-      await expect(
-        unshield(aliceNote, ethers.ZeroAddress),
-      ).to.be.revertedWithCustomError(pool, "ZeroAddress");
     });
   });
 });

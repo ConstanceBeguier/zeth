@@ -4,6 +4,9 @@ import { buildModule } from "@nomicfoundation/hardhat-ignition/modules";
 // a ShieldedPool for them.
 // Used both locally and on Sepolia: anyone can mint MockERC20 tokens,
 // which makes it easy to try the pool.
+// WARNING: the verifiers come from the development trusted setup
+// (scripts/setup_circuits.sh), whose author can forge proofs and drain the
+// pool. Never use this module for a token of real value.
 export default buildModule("ShieldedPoolModule", (m) => {
   const token = m.contract("MockERC20");
 

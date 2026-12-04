@@ -10,7 +10,11 @@ import type {
   MockERC20,
   ShieldedPool,
 } from "../types/ethers-contracts/index.js";
-import { deployPool, proveShieldForPool } from "./helpers.js";
+import {
+  deployPool,
+  proveShieldForPool,
+  proveUnshieldForPool,
+} from "./helpers.js";
 
 const { ethers } = await network.create();
 
@@ -176,5 +180,24 @@ describe("SDK consistency with the contract", function () {
       )
       .filter((note) => note !== null);
     expect(bobNotes).to.deep.equal([outputs[0]]);
+
+    // Bob unshields his note to his own address, with a Merkle proof built by
+    // the SDK from the NoteCreated events
+    const bobAccount = (await ethers.getSigners())[1];
+    const { root, proof: unshieldProof } = await proveUnshieldForPool(
+      pool,
+      bobNotes[0],
+      bobSk,
+      bobAccount.address,
+    );
+    await expect(
+      pool.unshield(
+        root,
+        sdk.computeNoteNullifier(bobNotes[0], bobSk),
+        bobAccount.address,
+        bobNotes[0].amount,
+        unshieldProof,
+      ),
+    ).to.changeTokenBalances(ethers, token, [pool, bobAccount], [-70n, 70n]);
   });
 });

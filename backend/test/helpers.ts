@@ -2,43 +2,51 @@ import { fileURLToPath } from "node:url";
 
 import type { HardhatEthers } from "@nomicfoundation/hardhat-ethers/types";
 import {
+  MerkleTree,
   type Note,
   type SolidityProof,
+  computeCommitment,
   proveShield,
+  proveUnshield,
   toSolidityProof,
 } from "@zeth/sdk";
 import { getBytes } from "ethers";
 
 import type { ShieldedPool } from "../types/ethers-contracts/index.js";
 
-// Trusted setup files of the shield circuit (scripts/setup_circuits.sh)
-const SHIELD_ARTIFACTS = {
-  wasm: fileURLToPath(
-    new URL("../../circuits/artifacts/shield.wasm", import.meta.url),
-  ),
-  zkey: fileURLToPath(
-    new URL("../../circuits/artifacts/shield.zkey", import.meta.url),
-  ),
-};
+// Trusted setup files of `circuit` (scripts/setup_circuits.sh)
+function artifacts(circuit: string) {
+  const file = (extension: string) =>
+    fileURLToPath(
+      new URL(
+        `../../circuits/artifacts/${circuit}.${extension}`,
+        import.meta.url,
+      ),
+    );
+  return { wasm: file("wasm"), zkey: file("zkey") };
+}
 
-// Deploys the Poseidon libraries, the shield verifier (unless
-// `shieldVerifierAddress` is given) and a pool for `tokenAddress`
+// Deploys the Poseidon libraries, the shield and unshield verifiers (unless
+// their address is given) and a pool for `tokenAddress`
 export async function deployPool(
   ethers: HardhatEthers,
   tokenAddress: string,
-  shieldVerifierAddress?: string,
+  verifiers: { shieldVerifier?: string; unshieldVerifier?: string } = {},
 ): Promise<ShieldedPool> {
   const libraries: Record<string, string> = {};
   for (const name of ["PoseidonT3", "PoseidonT4", "PoseidonT5"]) {
     const library = await ethers.deployContract(name);
     libraries[name] = await library.getAddress();
   }
-  shieldVerifierAddress ??= await (
-    await ethers.deployContract("ShieldVerifier")
-  ).getAddress();
+  const deploy = async (name: string) =>
+    (await ethers.deployContract(name)).getAddress();
+  const shieldVerifier =
+    verifiers.shieldVerifier ?? (await deploy("ShieldVerifier"));
+  const unshieldVerifier =
+    verifiers.unshieldVerifier ?? (await deploy("UnshieldVerifier"));
   return ethers.deployContract(
     "ShieldedPool",
-    [tokenAddress, shieldVerifierAddress],
+    [tokenAddress, shieldVerifier, unshieldVerifier],
     { libraries },
   );
 }
@@ -54,9 +62,36 @@ export async function proveShieldForPool(
     note,
     getBytes(encryptedNote),
     depositor,
-    SHIELD_ARTIFACTS,
+    artifacts("shield"),
   );
   return toSolidityProof(proof);
+}
+
+// Returns a valid unshield proof of `note`, owned by `sk`, to `receiver`, in the
+// format of ShieldedPool.unshield, and the root it is for: the pool's current
+// root, from its tree rebuilt from the NoteCreated events
+export async function proveUnshieldForPool(
+  pool: ShieldedPool,
+  note: Note,
+  sk: bigint,
+  receiver: string,
+): Promise<{ root: bigint; proof: SolidityProof }> {
+  const events = await pool.queryFilter(pool.filters.NoteCreated());
+  const tree = MerkleTree.fromNoteCreatedEvents(
+    events.map((event) => ({
+      commitment: event.args.commitment,
+      leafIndex: event.args.leafIndex,
+    })),
+  );
+  const merkleProof = tree.generateProof(tree.indexOf(computeCommitment(note)));
+  const { proof } = await proveUnshield(
+    note,
+    sk,
+    merkleProof,
+    receiver,
+    artifacts("unshield"),
+  );
+  return { root: merkleProof.root, proof: toSolidityProof(proof) };
 }
 
 // snarkjs keeps worker threads alive, which would prevent Mocha from exiting:
