@@ -141,7 +141,8 @@ async function prove(
 
 /**
  * Stops the worker threads snarkjs starts to prove and verify. In Node.js, call
- * it once done with proofs, or the process does not exit. A later proof or
+ * it once done with proofs, or the process does not exit. Await every pending
+ * proof and verification first: they share these threads. A later proof or
  * verification starts them again.
  */
 export async function terminateProver(): Promise<void> {
@@ -154,22 +155,28 @@ export async function terminateProver(): Promise<void> {
  * Returns the circuit inputs of `merkleProof`, the proof that `note` is in the
  * tree: its number of siblings, its path bits and its siblings, padded with
  * zeros to MAX_TREE_DEPTH. Throws an Error if the proof is not for this note
- * or is invalid (including more than MAX_TREE_DEPTH siblings).
+ * or is invalid (including more than MAX_TREE_DEPTH siblings, or an index that
+ * does not fit in that many path bits).
  */
 function merkleProofInputs(note: Note, merkleProof: MerkleProof) {
   if (merkleProof.leaf !== computeCommitment(note)) {
     throw new Error("the Merkle proof is not for this note");
   }
+  // MerkleTree.verifyProof only reads the low bits of the index, but the
+  // circuit takes all of them
+  const { index, siblings } = merkleProof;
   if (
-    merkleProof.siblings.length > MAX_TREE_DEPTH ||
+    siblings.length > MAX_TREE_DEPTH ||
+    !Number.isSafeInteger(index) ||
+    index < 0 ||
+    index >= 2 ** siblings.length ||
     !MerkleTree.verifyProof(merkleProof)
   ) {
     throw new Error("invalid Merkle proof");
   }
-  const { siblings } = merkleProof;
   return {
     depth: BigInt(siblings.length),
-    index: BigInt(merkleProof.index),
+    index: BigInt(index),
     siblings: [
       ...siblings,
       ...Array<bigint>(MAX_TREE_DEPTH - siblings.length).fill(0n),

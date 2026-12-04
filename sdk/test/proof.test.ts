@@ -269,6 +269,16 @@ describe("proof", function () {
           ],
           /invalid Merkle proof/,
         ],
+        // Same low bits as the index of the note: the tree accepts them, the
+        // circuit does not
+        ...[
+          merkleProof.index + 2 ** merkleProof.siblings.length,
+          merkleProof.index - 2 ** 32,
+          merkleProof.index + 0.5,
+        ].map((index): [Parameters<typeof proveUnshield>, RegExp] => [
+          [note, sk, { ...merkleProof, index }, RECEIVER, unshieldArtifacts],
+          /invalid Merkle proof/,
+        ]),
         [
           [note, sk, merkleProof, "0x1234", unshieldArtifacts],
           /invalid receiver address/,
