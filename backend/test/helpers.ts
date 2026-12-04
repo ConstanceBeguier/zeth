@@ -10,6 +10,7 @@ import {
   provePrivateTransfer,
   proveShield,
   proveUnshield,
+  terminateProver,
   toSolidityProof,
 } from "@zeth/sdk";
 import { getBytes } from "ethers";
@@ -140,7 +141,5 @@ export async function proveTransferForPool(
 // snarkjs keeps worker threads alive, which would prevent Mocha from exiting:
 // stop them once every test has run
 after(async function () {
-  await (
-    globalThis as { curve_bn128?: { terminate(): Promise<void> } }
-  ).curve_bn128?.terminate();
+  await terminateProver();
 });

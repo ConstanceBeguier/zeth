@@ -25,6 +25,7 @@ import {
   provePrivateTransfer,
   proveShield,
   proveUnshield,
+  terminateProver,
   toSolidityProof,
   verifyPrivateTransferProof,
   verifyShieldProof,
@@ -65,10 +66,8 @@ describe("proof", function () {
   });
 
   after(async function () {
-    // snarkjs keeps worker threads alive, which would prevent Mocha from exiting
-    await (
-      globalThis as { curve_bn128?: { terminate(): Promise<void> } }
-    ).curve_bn128?.terminate();
+    // Otherwise snarkjs's worker threads would prevent Mocha from exiting
+    await terminateProver();
   });
 
   describe("proveShield", function () {
@@ -258,6 +257,16 @@ describe("proof", function () {
         ],
         [
           [note, sk, tamperedProof, RECEIVER, unshieldArtifacts],
+          /invalid Merkle proof/,
+        ],
+        [
+          [
+            note,
+            sk,
+            { ...merkleProof, siblings: Array<bigint>(21).fill(1n) },
+            RECEIVER,
+            unshieldArtifacts,
+          ],
           /invalid Merkle proof/,
         ],
         [
