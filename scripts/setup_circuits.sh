@@ -14,8 +14,10 @@
 # and the Powers of Tau, verification key and Solidity verifier of that proving
 # key.
 #
-# Usage: scripts/setup_circuits.sh [--check] (from any directory)
-# Needs circom 2.2.3, sha256sum and curl. Rerun it after any change to a circuit.
+# Usage: scripts/setup_circuits.sh [--check] [circuit...] (from any directory),
+# e.g. `scripts/setup_circuits.sh unshield`. Without a circuit, sets up or checks
+# every circuit. Needs circom 2.2.3, sha256sum and curl. Rerun it after any
+# change to a circuit.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,14 +33,22 @@ PTAU_SHA256="4a8eb5a754ed4710d6ad603c2e1a89c72325a448e4474f8694d2c71c7c272f3d"
 PTAU="$BUILD/ppot_0080_15.ptau"
 
 check=false
-case "${1:-}" in
-  "") ;;
-  --check) check=true ;;
-  *)
-    echo "usage: $0 [--check]" >&2
+if [ "${1:-}" = "--check" ]; then
+  check=true
+  shift
+fi
+# Circuits given by name, or every circuit
+circuits=()
+for name in "$@"; do
+  if [ ! -f "$ROOT/circuits/src/$name.circom" ]; then
+    echo "usage: $0 [--check] [circuit...]: no circuits/src/$name.circom" >&2
     exit 1
-    ;;
-esac
+  fi
+  circuits+=("$ROOT/circuits/src/$name.circom")
+done
+if [ "${#circuits[@]}" -eq 0 ]; then
+  circuits=("$ROOT"/circuits/src/*.circom)
+fi
 
 for tool in circom sha256sum curl; do
   if ! command -v "$tool" >/dev/null; then
@@ -116,10 +126,11 @@ check_artifacts() {
 }
 
 failed=0
-for circuit in "$ROOT"/circuits/src/*.circom; do
+for circuit in "${circuits[@]}"; do
   name="$(basename "$circuit" .circom)"
   echo "== $name"
-  quiet circom "$circuit" --r1cs --wasm --prime bn128 -l "$ROOT/node_modules" -o "$BUILD"
+  quiet circom "$circuit" --r1cs --wasm --prime bn128 \
+    -l "$ROOT/node_modules" -l "$ROOT/node_modules/circomlib/circuits" -o "$BUILD"
   if [ "$check" = true ]; then
     if check_artifacts "$name"; then
       echo "artifacts up to date"

@@ -16,7 +16,8 @@ export const NODE_MODULES = path.resolve(
 /** Compiles a circuit (path relative to test/) with circom, which must be in the PATH. */
 export function loadCircuit(file: string): Promise<WasmTester> {
   return circomTester.wasm(path.join(TEST_DIR, file), {
-    include: [NODE_MODULES],
+    // zk-kit's templates include circomlib files by name only
+    include: [NODE_MODULES, path.join(NODE_MODULES, "circomlib/circuits")],
     prime: "bn128",
   });
 }

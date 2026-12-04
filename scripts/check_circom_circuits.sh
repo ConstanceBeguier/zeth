@@ -38,7 +38,8 @@ failed=0
 # circom --inspect exits with 0 even when it warns: its output is checked
 for circuit in "${CIRCUITS[@]}"; do
   relative="${circuit#"$ROOT"/}"
-  if ! output="$(circom --inspect --r1cs -l "$ROOT/node_modules" -o "$tmp" "$circuit" 2>&1)"; then
+  if ! output="$(circom --inspect --r1cs -l "$ROOT/node_modules" \
+    -l "$ROOT/node_modules/circomlib/circuits" -o "$tmp" "$circuit" 2>&1)"; then
     echo "$output" >&2
     report_error "$relative" 1 "circom failed to compile"
     failed=1
@@ -52,7 +53,7 @@ done
 # circomspect exits with 1 when it finds issues: they are checked below
 sarif="$tmp/circomspect.sarif"
 status=0
-circomspect -L "$ROOT/node_modules" -s "$sarif" "${CIRCUITS[@]}" || status=$?
+circomspect -L "$ROOT/node_modules" -L "$ROOT/node_modules/circomlib/circuits" -s "$sarif" "${CIRCUITS[@]}" || status=$?
 if [ "$status" -gt 1 ] || [ ! -s "$sarif" ]; then
   echo "error: circomspect failed to run (exit code $status)" >&2
   exit 1
