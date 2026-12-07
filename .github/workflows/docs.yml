@@ -6,14 +6,14 @@ on:
     paths:
       - "docs/**"
       - "**/README.md"
-      - ".gitbook.yaml"
+      - "gitbook-docs.yaml"
       - ".prettierrc.json"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
       - "**/README.md"
-      - ".gitbook.yaml"
+      - "gitbook-docs.yaml"
       - ".prettierrc.json"
       - ".github/workflows/docs.yml"
   workflow_dispatch:

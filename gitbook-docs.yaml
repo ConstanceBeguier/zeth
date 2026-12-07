@@ -1,0 +1,11 @@
+$schema: https://api.gitbook.com/gitbook-docs.yaml
+site:
+  title: Zeth
+  structure:
+    - type: space
+      key: spec
+      title: Spec
+      path: spec
+      default: true
+      content:
+        directory: ./docs

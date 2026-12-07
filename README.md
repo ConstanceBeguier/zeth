@@ -4,6 +4,9 @@ Zeth is a privacy-preserving protocol built on Ethereum that enables private
 token transfers using zero-knowledge proofs (ZKPs) and cryptographic
 commitments.
 
+The protocol specification is published at https://knowledge.gitbook.io/zeth
+(sources in [`docs/`](docs/)).
+
 ## Repository layout
 
 The repository is an npm workspace. Install every dependency once, from the
