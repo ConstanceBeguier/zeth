@@ -1,0 +1,61 @@
+name: Docs CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "**/README.md"
+      - ".gitbook.yaml"
+      - ".prettierrc.json"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "**/README.md"
+      - ".gitbook.yaml"
+      - ".prettierrc.json"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  check:
+    name: Format & line length
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      # Prettier comes from the npm workspace
+      - run: npm ci
+
+      # The workspaces' READMEs are checked by their own workflows
+      - name: Prettier
+        run: npx prettier --check docs README.md
+
+      # Prettier wraps prose at 80 columns, but not tables, code blocks or links
+      - name: Docs and READMEs lines of at most 80 characters
+        if: ${{ !cancelled() }}
+        # UTF-8 locale, so that `.` matches a character and not a byte
+        env:
+          LC_ALL: C.UTF-8
+        run: |
+          if grep -nE '^.{81,}' $(git ls-files 'docs/*.md' '*README.md'); then
+            echo "error: these lines are longer than 80 characters" >&2
+            exit 1
+          fi
