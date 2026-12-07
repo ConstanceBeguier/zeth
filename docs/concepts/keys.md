@@ -10,6 +10,8 @@ A user has a single secret, the spending key `sk`: a random non-zero field eleme
 
 `sk != 0`: 0 is the typical value of an uninitialized key, and anyone could compute its public key.
 
+`pk` uses Poseidon because the circuits recompute it. `encSk` is only used outside the circuits, by X25519: it uses HKDF-SHA256, the standard key derivation function, which gives 32 uniform bytes.
+
 ## Address
 
 To receive notes, a user gives their address `(pk, encPk)`, encoded as:

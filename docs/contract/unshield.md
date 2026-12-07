@@ -46,6 +46,8 @@ root = MerkleRoot(cm, depth, index, siblings)
 
 `pk` is computed from `sk` inside the circuit, so the note is owned by `sk`. `MerkleRoot` is zk-kit's `BinaryMerkleRoot`. `receiver` appears in no equation: it is only bound to the proof.
 
+Binding `receiver` makes the proof valid only for this receiver. Without it, anyone could copy a pending unshield, replace `receiver` with their own address and send it first: they would get the tokens, and the original unshield would revert (`AlreadySpent`). Anyone can send the transaction, for example a relayer: the tokens still go to `receiver`.
+
 ## State changes
 
 - `nullifier` is added to `nullifiers`

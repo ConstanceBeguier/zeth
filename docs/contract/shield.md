@@ -42,6 +42,8 @@ commitment = Poseidon(DS_CMT, pk, amount, nonce)
 
 `encryptedNoteHash` and `depositor` appear in no equation: they are only bound to the proof.
 
+Binding `depositor` makes the proof valid only for its sender. Without it, anyone could copy a pending shield and send it first: they would pay for the note themselves, so the only harm is that the original shield reverts (`DuplicateCommitment`) and `Shielded` names them as the depositor. It is bound anyway because it costs almost nothing, and it mirrors `receiver` in [unshield](unshield.md), where binding is essential: without it, anyone could redirect a pending unshield to their own address.
+
 ## State changes
 
 - `commitment` is inserted in the tree, and the new root is added to `knownRoots`
