@@ -3,7 +3,13 @@
 Spends a note and sends its whole amount to `receiver`.
 
 ```solidity
-function unshield(uint256 root, uint256 nullifier, address receiver, uint256 amount, Groth16Proof proof)
+function unshield(
+    uint256 root,
+    uint256 nullifier,
+    address receiver,
+    uint256 amount,
+    Groth16Proof proof
+)
 ```
 
 ## Inputs
@@ -30,7 +36,8 @@ Public inputs of the proof: `[root, nullifier, amount, receiver]`.
 
 Public inputs: `root`, `nullifier`, `amount`, `receiver`.
 
-Private inputs: `sk`, `nonce`, and the Merkle path of the note (`depth`, `index`, `siblings`).
+Private inputs: `sk`, `nonce`, and the Merkle path of the note (`depth`,
+`index`, `siblings`).
 
 Constraints:
 
@@ -44,9 +51,15 @@ nullifier = Poseidon(DS_NF, cm, sk)
 root = MerkleRoot(cm, depth, index, siblings)
 ```
 
-`pk` is computed from `sk` inside the circuit, so the note is owned by `sk`. `MerkleRoot` is zk-kit's `BinaryMerkleRoot`. `receiver` appears in no equation: it is only bound to the proof.
+`pk` is computed from `sk` inside the circuit, so the note is owned by `sk`.
+`MerkleRoot` is zk-kit's `BinaryMerkleRoot`. `receiver` appears in no equation:
+it is only bound to the proof.
 
-Binding `receiver` makes the proof valid only for this receiver. Without it, anyone could copy a pending unshield, replace `receiver` with their own address and send it first: they would get the tokens, and the original unshield would revert (`AlreadySpent`). Anyone can send the transaction, for example a relayer: the tokens still go to `receiver`.
+Binding `receiver` makes the proof valid only for this receiver. Without it,
+anyone could copy a pending unshield, replace `receiver` with their own address
+and send it first: they would get the tokens, and the original unshield would
+revert (`AlreadySpent`). Anyone can send the transaction, for example a relayer:
+the tokens still go to `receiver`.
 
 ## State changes
 
