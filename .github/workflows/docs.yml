@@ -5,12 +5,16 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "**/README.md"
       - ".gitbook.yaml"
+      - ".prettierrc.json"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
+      - "**/README.md"
       - ".gitbook.yaml"
+      - ".prettierrc.json"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -40,17 +44,18 @@ jobs:
       # Prettier comes from the npm workspace
       - run: npm ci
 
+      # The workspaces' READMEs are checked by their own workflows
       - name: Prettier
-        run: npx prettier --check docs
+        run: npx prettier --check docs README.md
 
-      # Prettier wraps prose at 80 columns, but not tables or code blocks
-      - name: Lines of at most 80 characters
+      # Prettier wraps prose at 80 columns, but not tables, code blocks or links
+      - name: Docs and READMEs lines of at most 80 characters
         if: ${{ !cancelled() }}
         # UTF-8 locale, so that `.` matches a character and not a byte
         env:
           LC_ALL: C.UTF-8
         run: |
-          if grep -rnE --include='*.md' '^.{81,}' docs; then
+          if grep -nE '^.{81,}' $(git ls-files 'docs/*.md' '*README.md'); then
             echo "error: these lines are longer than 80 characters" >&2
             exit 1
           fi
