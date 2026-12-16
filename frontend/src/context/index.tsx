@@ -1,0 +1,42 @@
+"use client";
+
+import { createAppKit } from "@reown/appkit/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { cookieToInitialState, WagmiProvider } from "wagmi";
+
+import { networks, projectId, wagmiAdapter } from "@/config";
+
+const queryClient = new QueryClient();
+
+createAppKit({
+  adapters: [wagmiAdapter],
+  projectId,
+  networks,
+  metadata: {
+    name: "Zeth",
+    description: "Shielded pool for an ERC-20 token",
+    url: "http://localhost:3000",
+    icons: [],
+  },
+});
+
+// Provides wagmi and React Query to the app. `cookies` restores the wallet
+// state saved by the server
+export default function ContextProvider({
+  children,
+  cookies,
+}: {
+  children: ReactNode;
+  cookies: string | null;
+}) {
+  const config = wagmiAdapter.wagmiConfig;
+  return (
+    <WagmiProvider
+      config={config}
+      initialState={cookieToInitialState(config, cookies)}
+    >
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    </WagmiProvider>
+  );
+}
