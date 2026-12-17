@@ -30,6 +30,8 @@ function parseAmount(amount: string, decimals: number): bigint | undefined {
 export function MintForm() {
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState("");
+  // Values of the last mint sent, shown once it is mined
+  const [sent, setSent] = useState<{ to: string; amount: string }>();
 
   const token = usePoolToken();
   const decimals = useReadContract({
@@ -64,6 +66,7 @@ export function MintForm() {
   function submit(event: FormEvent) {
     event.preventDefault();
     if (token.data === undefined || !validTo || value === undefined) return;
+    setSent({ to, amount });
     mint.mutate({
       chainId,
       address: token.data,
@@ -120,9 +123,9 @@ export function MintForm() {
         </Button>
       )}
 
-      {receipt.isSuccess && (
+      {receipt.isSuccess && sent && (
         <p className="text-sm text-muted-foreground">
-          Minted {amount} tokens to {to}.
+          Minted {sent.amount} tokens to {sent.to}.
         </p>
       )}
       {error && <p className="text-sm text-destructive">{error.message}</p>}

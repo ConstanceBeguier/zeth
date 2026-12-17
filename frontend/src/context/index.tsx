@@ -16,7 +16,9 @@ createAppKit({
   metadata: {
     name: "Zeth",
     description: "Shielded pool for an ERC-20 token",
-    url: "http://localhost:3000",
+    // Must match the page's origin, which wallets show and Reown checks.
+    // This module also runs on the server, where there is no window
+    url: typeof window === "undefined" ? "" : window.location.origin,
     icons: [],
   },
 });
