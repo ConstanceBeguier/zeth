@@ -9,7 +9,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "pretypecheck": "npm run build --workspace=@zeth/sdk",
+    "pretypecheck": "npm run build --workspace=@zeth/sdk && next typegen",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
