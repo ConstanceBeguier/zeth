@@ -1,0 +1,5 @@
+node_modules/
+.next/
+next-env.d.ts
+# Generated and rewritten by `next dev`
+AGENTS.md

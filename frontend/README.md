@@ -1,36 +1,34 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Zeth frontend
 
-## Getting Started
+Next.js app to use the `ShieldedPool` contract from a browser wallet, with
+[Reown AppKit](https://docs.reown.com), wagmi and viem. For now, it shows the
+pool's token and the connected wallet's balance, and mints test tokens.
 
-First, run the development server:
+## Run it locally
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. Install the dependencies once, from the repository root: `npm install`.
+2. Start a local node and deploy the pool, in `backend/`:
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+   ```shell
+   npx hardhat node
+   npx hardhat ignition deploy ignition/modules/ShieldedPool.ts \
+     --network localhost
+   ```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+3. Copy `.env.example` to `.env.local` and fill it in:
+   - `NEXT_PUBLIC_PROJECT_ID`: a project ID from dashboard.reown.com;
+   - `NEXT_PUBLIC_CHAIN_ID`: `31337` for the local node, `11155111` for Sepolia;
+   - `NEXT_PUBLIC_POOL_ADDRESS`: the `ShieldedPool` address printed by the
+     deployment.
+4. Start the app with `npm run dev`, and open http://localhost:3000.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+In the wallet, add the local network (RPC `http://127.0.0.1:8545`, chain ID
+`31337`) and import one of the accounts printed by `npx hardhat node`. After
+restarting the node, reset the wallet's activity for this network: otherwise it
+sends transactions with an outdated nonce.
 
-## Learn More
+## Scripts
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `npm run dev`, `npm run build`: build the SDK first, then the app.
+- `npm run lint`, `npm run typecheck`, `npm run format:check`: the checks run in
+  CI.
