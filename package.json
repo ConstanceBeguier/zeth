@@ -5,6 +5,7 @@
   "workspaces": [
     "backend",
     "circuits",
+    "frontend",
     "sdk"
   ]
 }
