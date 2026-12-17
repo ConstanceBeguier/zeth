@@ -1,6 +1,7 @@
 import { useReadContract } from "wagmi";
 
-import { chainId, poolAbi, poolAddress } from "@/config/contracts";
+import { chainId } from "@/config";
+import { poolAbi, poolAddress } from "@/config/contracts";
 
 // Address of the pool's token, ShieldedPool.TOKEN(), read on the deployment's
 // chain (even without a wallet)

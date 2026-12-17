@@ -3,7 +3,7 @@
 import { erc20Abi } from "viem";
 import { useReadContract } from "wagmi";
 
-import { chainId } from "@/config/contracts";
+import { chainId } from "@/config";
 import { usePoolToken } from "@/hooks/use-pool-token";
 
 // Name and symbol of the pool's token

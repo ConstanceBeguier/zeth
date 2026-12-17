@@ -13,7 +13,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { chainId, mintableTokenAbi } from "@/config/contracts";
+import { chainId } from "@/config";
+import { mintableTokenAbi } from "@/config/contracts";
 import { usePoolToken } from "@/hooks/use-pool-token";
 
 // Returns `amount` in the token's smallest unit, or undefined unless it is a

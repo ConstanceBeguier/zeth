@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { erc20Abi, formatUnits } from "viem";
 import { useBlockNumber, useConnection, useReadContract } from "wagmi";
 
-import { chainId } from "@/config/contracts";
+import { chainId } from "@/config";
 import { usePoolToken } from "@/hooks/use-pool-token";
 
 // Balance of the connected wallet in the pool's token, refreshed at each new
