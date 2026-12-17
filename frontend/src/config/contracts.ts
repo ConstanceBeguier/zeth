@@ -13,3 +13,8 @@ if (!pool) throw new Error("NEXT_PUBLIC_POOL_ADDRESS is not set");
 export const poolAddress = getAddress(pool);
 
 export const poolAbi = parseAbi(["function TOKEN() view returns (address)"]);
+
+// MockERC20 only: anyone can mint
+export const mintableTokenAbi = parseAbi([
+  "function mint(address to, uint256 amount)",
+]);
