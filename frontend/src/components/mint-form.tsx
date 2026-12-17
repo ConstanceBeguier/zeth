@@ -49,6 +49,14 @@ export function MintForm() {
       : parseAmount(amount, decimals.data);
   const validTo = isAddress(to);
   const onChain = connection.chainId === chainId;
+  // Reading the token or its decimals can fail, e.g. when the pool address is
+  // from an older deployment
+  const error =
+    token.error ??
+    decimals.error ??
+    mint.error ??
+    receipt.error ??
+    switchChain.error;
   const pending =
     mint.isPending || (mint.data !== undefined && receipt.isPending);
 
@@ -84,7 +92,9 @@ export function MintForm() {
           placeholder="100"
           value={amount}
           onChange={(event) => setAmount(event.target.value.trim())}
-          aria-invalid={amount !== "" && value === undefined}
+          aria-invalid={
+            amount !== "" && decimals.data !== undefined && value === undefined
+          }
         />
       </div>
 
@@ -114,11 +124,7 @@ export function MintForm() {
           Minted {amount} tokens to {to}.
         </p>
       )}
-      {(mint.error ?? receipt.error ?? switchChain.error) && (
-        <p className="text-sm text-destructive">
-          {(mint.error ?? receipt.error ?? switchChain.error)?.message}
-        </p>
-      )}
+      {error && <p className="text-sm text-destructive">{error.message}</p>}
     </form>
   );
 }
