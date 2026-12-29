@@ -9,7 +9,7 @@ import {
   toSolidityProof,
 } from "@zeth/sdk";
 import { useState, type FormEvent } from "react";
-import { erc20Abi, toHex, type Address } from "viem";
+import { erc20Abi, toHex, type Address, type Hash } from "viem";
 import { useConfig, useConnection } from "wagmi";
 import { waitForTransactionReceipt, writeContract } from "wagmi/actions";
 
@@ -19,13 +19,20 @@ import { Input } from "@/components/ui/input";
 import { chainId } from "@/config";
 import { poolAbi, poolAddress } from "@/config/contracts";
 import { useZethAccount } from "@/context/zeth-account";
-import { parseAmount } from "@/lib/amount";
 import { usePoolToken, usePoolTokenDecimals } from "@/hooks/use-pool-token";
+import { parseAmount } from "@/lib/amount";
 
-// Served from public/circuits, copied from circuits/artifacts
+// Copied from circuits/artifacts by `npm run dev` and `npm run build`
 const artifacts = {
   wasm: "/circuits/shield.wasm",
   zkey: "/circuits/shield.zkey",
+};
+
+type ShieldInput = {
+  sk: bigint;
+  value: bigint;
+  token: Address;
+  wallet: Address;
 };
 
 // Deposits tokens from the wallet into a new note of the Zeth account
@@ -37,6 +44,7 @@ export function ShieldForm() {
   const decimals = usePoolTokenDecimals();
   const [amount, setAmount] = useState("");
   const [step, setStep] = useState("");
+  const [shielded, setShielded] = useState("");
 
   const value =
     decimals.data === undefined
@@ -44,15 +52,15 @@ export function ShieldForm() {
       : parseAmount(amount, decimals.data);
 
   const shield = useMutation({
-    mutationFn: async ({ sk, value }: { sk: bigint; value: bigint }) => {
-      const send = async (hash: Promise<`0x${string}`>) =>
-        waitForTransactionReceipt(config, { chainId, hash: await hash });
+    mutationFn: async ({ sk, value, token, wallet }: ShieldInput) => {
+      const confirm = (hash: Hash) =>
+        waitForTransactionReceipt(config, { chainId, hash });
 
       setStep("Approving the tokens…");
-      await send(
-        writeContract(config, {
+      await confirm(
+        await writeContract(config, {
           chainId,
-          address: token.data as Address,
+          address: token,
           abi: erc20Abi,
           functionName: "approve",
           args: [poolAddress, value],
@@ -66,20 +74,20 @@ export function ShieldForm() {
       const { proof, publicInputs } = await proveShield(
         note,
         encryptedNote,
-        wallet as Address,
+        wallet,
         artifacts,
       );
 
       setStep("Shielding…");
-      await send(
-        writeContract(config, {
+      await confirm(
+        await writeContract(config, {
           chainId,
           address: poolAddress,
           abi: poolAbi,
           functionName: "shield",
           args: [
             publicInputs.commitment,
-            value,
+            publicInputs.amount,
             toHex(encryptedNote),
             toSolidityProof(proof),
           ],
@@ -90,7 +98,9 @@ export function ShieldForm() {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (account && value) shield.mutate({ sk: account.sk, value });
+    if (!account || !value || !token.data || !wallet) return;
+    setShielded(amount);
+    shield.mutate({ sk: account.sk, value, token: token.data, wallet });
   }
 
   return (
@@ -118,7 +128,9 @@ export function ShieldForm() {
         </p>
       )}
       {shield.isSuccess && (
-        <p className="text-sm text-muted-foreground">Shielded.</p>
+        <p className="text-sm text-muted-foreground">
+          Shielded {shielded} tokens.
+        </p>
       )}
       {shield.error && (
         <p className="text-sm text-destructive">{shield.error.message}</p>
