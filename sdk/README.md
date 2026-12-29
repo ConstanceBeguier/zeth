@@ -15,7 +15,18 @@ hashes, keys, notes, encryption, the Merkle tree and the proofs. It provides:
   built on [`poseidon-lite`](https://www.npmjs.com/package/poseidon-lite).
   Inputs must be field elements, otherwise they throw a `RangeError`.
 - `keys`: a user's keys, all derived from a single secret key `sk` (a non-zero
-  field element, from `generateSecretKey`):
+  field element), obtained in one of two ways:
+  - a random key from `generateSecretKey`, which the user saves as text with
+    `encodeSecretKey` / `decodeSecretKey`: `zethsk_` followed by the hexadecimal
+    of `sk || checksum`;
+  - `deriveSecretKeyFromSignature(signature)`: the key derived from the wallet's
+    signature of the EIP-712 message `secretKeyTypedData(chainId)`, so that the
+    wallet is enough to recover it. The signature is as secret as the key, and
+    the wallet must sign deterministically: check that two signatures are equal
+    first.
+
+  From `sk`:
+
   - `derivePublicKey(sk)`: `pk = Poseidon(DS_SK, sk)`, which owns notes;
   - `deriveEncryptionKeys(sk)`: the X25519 key pair `(encSk, encPk)` used to
     encrypt notes, derived from `sk` with HKDF-SHA256;
