@@ -47,12 +47,10 @@ export function ShieldForm() {
   const [step, setStep] = useState("");
   const [shielded, setShielded] = useState("");
 
-  const parsed =
+  const value =
     decimals.data === undefined
       ? undefined
-      : parseAmount(amount, decimals.data);
-  // A note holds at most MAX_AMOUNT
-  const value = parsed && parsed <= MAX_AMOUNT ? parsed : undefined;
+      : parseAmount(amount, decimals.data, MAX_AMOUNT);
 
   const shield = useMutation({
     mutationFn: async ({ sk, value, token, wallet }: ShieldInput) => {
