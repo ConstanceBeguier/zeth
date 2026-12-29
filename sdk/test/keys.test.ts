@@ -1,22 +1,61 @@
 import { expect } from "chai";
 import { x25519 } from "@noble/curves/ed25519.js";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, concatBytes, hexToBytes } from "@noble/hashes/utils.js";
 
 import {
   ADDRESS_PREFIX,
   DS_SK,
   FIELD_SIZE,
+  SECRET_KEY_PREFIX,
   bigIntToBytes,
   decodeAddress,
+  decodeSecretKey,
   deriveAddress,
   deriveEncryptionKeys,
   derivePublicKey,
+  deriveSecretKeyFromSignature,
   encodeAddress,
+  encodeSecretKey,
   generateSecretKey,
   isFieldElement,
   poseidon2,
+  secretKeyTypedData,
 } from "../src/index.ts";
+
+// Order of the secp256k1 group
+const SECP256K1_N =
+  0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+
+// Encodes `sk` with a valid checksum, without checking it: used to build keys
+// that only the key check should reject
+function encodeSecretKeyUnchecked(sk: bigint): string {
+  const payload = bigIntToBytes(sk);
+  const checksum = sha256(payload).slice(0, 4);
+  return SECRET_KEY_PREFIX + bytesToHex(concatBytes(payload, checksum));
+}
+
+// Signature r || s || v as wallets return it: 0x-prefixed hexadecimal
+function toSignature(r: bigint, s: bigint, v = 27): string {
+  return (
+    "0x" +
+    bytesToHex(concatBytes(bigIntToBytes(r), bigIntToBytes(s))) +
+    v.toString(16).padStart(2, "0")
+  );
+}
+
+// Signature of `hash` by `privateKey`. noble signs deterministically (RFC 6979),
+// as wallets do
+function sign(hash: Uint8Array, privateKey: Uint8Array): string {
+  const sig = secp256k1.sign(hash, privateKey, {
+    prehash: false,
+    format: "recovered",
+  });
+  const r = BigInt("0x" + bytesToHex(sig.slice(1, 33)));
+  const s = BigInt("0x" + bytesToHex(sig.slice(33)));
+  return toSignature(r, s, 27 + sig[0]);
+}
 
 // Encodes `pk || encPk` with a valid checksum, without checking pk: used to
 // build addresses that only the public key check should reject
@@ -165,6 +204,147 @@ describe("keys", function () {
       expect(() => encodeAddress({ pk: 1n, encPk: encPk.slice(1) })).to.throw(
         RangeError,
       );
+    });
+  });
+
+  describe("secret key encoding", function () {
+    it("Should round-trip any secret key", function () {
+      for (const sk of [1n, FIELD_SIZE - 1n, generateSecretKey()]) {
+        const text = encodeSecretKey(sk);
+        expect(text.startsWith(SECRET_KEY_PREFIX)).to.equal(true);
+        expect(text).to.have.length(SECRET_KEY_PREFIX.length + 72);
+        expect(decodeSecretKey(text)).to.equal(sk);
+      }
+    });
+
+    it("Should not encode an invalid secret key", function () {
+      for (const sk of [0n, FIELD_SIZE, -1n]) {
+        expect(() => encodeSecretKey(sk), `${sk}`).to.throw(RangeError);
+      }
+    });
+
+    it("Should reject a malformed text", function () {
+      const text = encodeSecretKey(generateSecretKey());
+      const hex = text.slice(SECRET_KEY_PREFIX.length);
+      // Changes one character of the key, keeping the checksum
+      const typo =
+        SECRET_KEY_PREFIX + (hex[0] === "0" ? "1" : "0") + hex.slice(1);
+      for (const [bad, message] of [
+        ["zeth_" + hex, "must start with"],
+        [text.slice(0, -2), "72 lowercase hexadecimal"],
+        [text + "00", "72 lowercase hexadecimal"],
+        [SECRET_KEY_PREFIX + hex.toUpperCase(), "72 lowercase hexadecimal"],
+        [typo, "checksum"],
+      ]) {
+        expect(() => decodeSecretKey(bad), bad).to.throw(message);
+      }
+    });
+
+    it("Should reject an invalid key with a valid checksum", function () {
+      for (const sk of [0n, FIELD_SIZE]) {
+        expect(() => decodeSecretKey(encodeSecretKeyUnchecked(sk))).to.throw(
+          RangeError,
+        );
+      }
+    });
+  });
+
+  describe("secretKeyTypedData", function () {
+    it("Should not change: a change would give every user a new key", function () {
+      expect(secretKeyTypedData(11155111)).to.deep.equal({
+        domain: { name: "Zeth", version: "1", chainId: 11155111 },
+        types: { ZethKey: [{ name: "warning", type: "string" }] },
+        primaryType: "ZethKey",
+        message: {
+          warning:
+            "Sign this message to derive your Zeth key. Whoever gets this " +
+            "signature can spend your private notes: only sign it in the Zeth app.",
+        },
+      });
+    });
+
+    it("Should depend on the chain", function () {
+      expect(secretKeyTypedData(1).domain.chainId).to.equal(1);
+      expect(secretKeyTypedData(31337).domain.chainId).to.equal(31337);
+    });
+
+    it("Should reject an invalid chain ID", function () {
+      for (const chainId of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(() => secretKeyTypedData(chainId), `${chainId}`).to.throw(
+          RangeError,
+        );
+      }
+    });
+  });
+
+  describe("deriveSecretKeyFromSignature", function () {
+    const hash = sha256(new TextEncoder().encode("zeth"));
+    const signature = sign(hash, new Uint8Array(32).fill(1));
+    const r = BigInt(signature.slice(0, 66));
+    const s = BigInt("0x" + signature.slice(66, 130));
+
+    it("Should match the value computed with Python's HKDF", function () {
+      expect(signature).to.equal(
+        "0xf8bc76515acdf8497a1edcaf90d2fc8c79cd61e5ffa9abff85acdf401e04f624" +
+          "3b12d9f245b3e0361fbf69b63291690a0daa65b616e127f3ad3786059b0a5732" +
+          "1c",
+      );
+      expect(deriveSecretKeyFromSignature(signature)).to.equal(
+        15575405252613903864920523060052534989231995752119914256018910955711082317471n,
+      );
+    });
+
+    it("Should give one key per wallet and message", function () {
+      const other = sha256(new TextEncoder().encode("other"));
+      const wallet = new Uint8Array(32).fill(1);
+      const keys = [
+        sign(hash, wallet),
+        sign(hash, wallet),
+        sign(hash, new Uint8Array(32).fill(2)),
+        sign(other, wallet),
+      ].map(deriveSecretKeyFromSignature);
+      expect(keys[0]).to.equal(keys[1]);
+      expect(new Set(keys).size).to.equal(3);
+      expect(isFieldElement(keys[0]) && keys[0] !== 0n).to.equal(true);
+    });
+
+    it("Should ignore v, the form of s and the case", function () {
+      const sk = deriveSecretKeyFromSignature(signature);
+      for (const other of [
+        toSignature(r, s, 0),
+        toSignature(r, s, 1),
+        toSignature(r, s, 28),
+        toSignature(r, SECP256K1_N - s),
+        "0x" + signature.slice(2).toUpperCase(),
+      ]) {
+        expect(deriveSecretKeyFromSignature(other), other).to.equal(sk);
+      }
+    });
+
+    it("Should reject a signature of the wrong length or encoding", function () {
+      for (const bad of [
+        signature.slice(2),
+        signature.slice(0, -2),
+        signature + "00",
+        signature.slice(0, -1) + "g",
+      ]) {
+        expect(() => deriveSecretKeyFromSignature(bad), bad).to.throw(
+          "signature must be",
+        );
+      }
+    });
+
+    it("Should reject r or s out of [1, n - 1]", function () {
+      for (const [badR, badS] of [
+        [0n, 1n],
+        [1n, 0n],
+        [SECP256K1_N, 1n],
+        [1n, SECP256K1_N],
+      ]) {
+        expect(() =>
+          deriveSecretKeyFromSignature(toSignature(badR, badS)),
+        ).to.throw("invalid ECDSA signature");
+      }
     });
   });
 });

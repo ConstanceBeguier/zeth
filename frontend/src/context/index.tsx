@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { cookieToInitialState, WagmiProvider } from "wagmi";
 
 import { networks, projectId, wagmiAdapter } from "@/config";
+import { ZethAccountProvider } from "@/context/zeth-account";
 
 const queryClient = new QueryClient();
 
@@ -38,7 +39,9 @@ export default function ContextProvider({
       config={config}
       initialState={cookieToInitialState(config, cookies)}
     >
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        <ZethAccountProvider>{children}</ZethAccountProvider>
+      </QueryClientProvider>
     </WagmiProvider>
   );
 }

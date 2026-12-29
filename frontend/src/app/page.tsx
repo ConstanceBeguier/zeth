@@ -1,6 +1,7 @@
 import { MintForm } from "@/components/mint-form";
 import { TokenBalance } from "@/components/token-balance";
 import { TokenName } from "@/components/token-name";
+import { ZethAccount } from "@/components/zeth-account";
 
 export default function Home() {
   return (
@@ -9,6 +10,7 @@ export default function Home() {
       <TokenName />
       <appkit-button />
       <TokenBalance />
+      <ZethAccount />
       <MintForm />
     </main>
   );
