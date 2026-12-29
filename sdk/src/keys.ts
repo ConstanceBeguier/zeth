@@ -4,11 +4,7 @@
 //   encSk = HKDF-SHA256(sk, ENC_KEY_INFO)  X25519 secret key, decrypts notes
 //   encPk = X25519(encSk)                  X25519 public key, encrypts notes
 // To receive notes, a user gives their address (pk, encPk).
-//
-// sk is either random (generateSecretKey), kept by the user as a "zethsk_" text
-// (encodeSecretKey), or derived from a signature of a fixed EIP-712 message by
-// the user's Ethereum wallet (deriveSecretKeyFromSignature), so that the wallet
-// is enough to recover it.
+// sk is random or derived from a wallet signature (see docs/concepts/keys.md).
 import { x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -38,7 +34,7 @@ const CHECKSUM_SIZE = 4;
 /** HKDF context string for a secret key derived from a signature, versioned. */
 const SIGNATURE_KEY_INFO = utf8ToBytes("zeth-sk-v1");
 
-/** Order of the secp256k1 group, which ECDSA signatures are computed modulo. */
+/** Order of the secp256k1 group. */
 const SECP256K1_N =
   0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
@@ -79,7 +75,7 @@ export function assertPublicKey(pk: bigint): void {
   }
 }
 
-/** Returns a new random secret key: a uniformly random non-zero field element. */
+/** Returns a uniformly random non-zero field element. */
 export function generateSecretKey(): bigint {
   for (;;) {
     const sk = randomFieldElement();
@@ -110,94 +106,75 @@ export function deriveAddress(sk: bigint): Address {
   return { pk: derivePublicKey(sk), encPk: deriveEncryptionKeys(sk).encPk };
 }
 
-/** Returns the first CHECKSUM_SIZE bytes of SHA-256(payload). */
-function checksum(payload: Uint8Array): Uint8Array {
-  return sha256(payload).slice(0, CHECKSUM_SIZE);
+// "<prefix>" followed by the hexadecimal of payload || checksum, where the
+// checksum (first bytes of SHA-256) catches typos and truncated copies
+function encodeChecked(prefix: string, payload: Uint8Array): string {
+  const checksum = sha256(payload).slice(0, CHECKSUM_SIZE);
+  return prefix + bytesToHex(concatBytes(payload, checksum));
 }
 
-/**
- * Encodes an address as text: "zeth_" followed by the hexadecimal of
- * pk (32 bytes) || encPk (32 bytes) || checksum (4 bytes). The checksum catches
- * typos and truncated copies.
- */
+// Returns the `size`-byte payload of a text written by encodeChecked
+function decodeChecked(
+  text: string,
+  prefix: string,
+  size: number,
+  name: string,
+): Uint8Array {
+  if (!text.startsWith(prefix)) {
+    throw new Error(`${name} must start with "${prefix}"`);
+  }
+  const hex = text.slice(prefix.length);
+  const length = 2 * (size + CHECKSUM_SIZE);
+  if (hex.length !== length || !/^[0-9a-f]*$/.test(hex)) {
+    throw new Error(
+      `${name} must contain ${length} lowercase hexadecimal characters`,
+    );
+  }
+  const payload = hexToBytes(hex).slice(0, size);
+  if (encodeChecked(prefix, payload) !== text) {
+    throw new Error(`invalid ${name} checksum`);
+  }
+  return payload;
+}
+
+/** Encodes an address as text: "zeth_" and hex(pk || encPk || checksum). */
 export function encodeAddress(address: Address): string {
   assertPublicKey(address.pk);
   if (address.encPk.length !== 32) {
     throw new RangeError("encryption public key must be 32 bytes long");
   }
-  const payload = concatBytes(bigIntToBytes(address.pk), address.encPk);
-  return ADDRESS_PREFIX + bytesToHex(concatBytes(payload, checksum(payload)));
+  return encodeChecked(
+    ADDRESS_PREFIX,
+    concatBytes(bigIntToBytes(address.pk), address.encPk),
+  );
 }
 
-/**
- * Decodes an address encoded with `encodeAddress`. Throws an Error if the
- * prefix, the length, the hexadecimal, the checksum or the public key is
- * invalid.
- */
+/** Decodes an address written by encodeAddress. Throws an Error if invalid. */
 export function decodeAddress(text: string): Address {
-  if (!text.startsWith(ADDRESS_PREFIX)) {
-    throw new Error(`address must start with "${ADDRESS_PREFIX}"`);
-  }
-  const hex = text.slice(ADDRESS_PREFIX.length);
-  if (hex.length !== 2 * (64 + CHECKSUM_SIZE) || !/^[0-9a-f]*$/.test(hex)) {
-    throw new Error(
-      "address must contain 136 lowercase hexadecimal characters",
-    );
-  }
-  const bytes = hexToBytes(hex);
-  const payload = bytes.slice(0, 64);
-  if (bytesToHex(bytes.slice(64)) !== bytesToHex(checksum(payload))) {
-    throw new Error("invalid address checksum");
-  }
+  const payload = decodeChecked(text, ADDRESS_PREFIX, 64, "address");
   const pk = bytesToBigInt(payload.slice(0, 32));
   assertPublicKey(pk);
   return { pk, encPk: payload.slice(32) };
 }
 
-/**
- * Encodes a secret key as text, so that the user can save it: "zethsk_"
- * followed by the hexadecimal of sk (32 bytes) || checksum (4 bytes). The
- * checksum catches typos and truncated copies. Whoever reads it can spend the
- * user's notes.
- */
+/** Encodes a key for the user to save: "zethsk_" and hex(sk || checksum). */
 export function encodeSecretKey(sk: bigint): string {
   assertSecretKey(sk);
-  const payload = bigIntToBytes(sk);
-  return (
-    SECRET_KEY_PREFIX + bytesToHex(concatBytes(payload, checksum(payload)))
-  );
+  return encodeChecked(SECRET_KEY_PREFIX, bigIntToBytes(sk));
 }
 
-/**
- * Decodes a secret key encoded with `encodeSecretKey`. Throws an Error if the
- * prefix, the length, the hexadecimal, the checksum or the key is invalid.
- */
+/** Decodes a key written by encodeSecretKey. Throws an Error if invalid. */
 export function decodeSecretKey(text: string): bigint {
-  if (!text.startsWith(SECRET_KEY_PREFIX)) {
-    throw new Error(`secret key must start with "${SECRET_KEY_PREFIX}"`);
-  }
-  const hex = text.slice(SECRET_KEY_PREFIX.length);
-  if (hex.length !== 2 * (32 + CHECKSUM_SIZE) || !/^[0-9a-f]*$/.test(hex)) {
-    throw new Error(
-      "secret key must contain 72 lowercase hexadecimal characters",
-    );
-  }
-  const bytes = hexToBytes(hex);
-  const payload = bytes.slice(0, 32);
-  if (bytesToHex(bytes.slice(32)) !== bytesToHex(checksum(payload))) {
-    throw new Error("invalid secret key checksum");
-  }
-  const sk = bytesToBigInt(payload);
+  const sk = bytesToBigInt(
+    decodeChecked(text, SECRET_KEY_PREFIX, 32, "secret key"),
+  );
   assertSecretKey(sk);
   return sk;
 }
 
 /**
- * Returns the EIP-712 message whose signature by the user's wallet gives their
- * secret key (deriveSecretKeyFromSignature), in the format of viem's
- * `signTypedData` and of `eth_signTypedData_v4`. It depends on the chain, so
- * each chain has its own key, but not on the pool, so that a key survives a
- * redeployment.
+ * EIP-712 message that the wallet signs to derive the secret key, in viem's
+ * `signTypedData` format. Each chain has its own key.
  */
 export function secretKeyTypedData(chainId: number) {
   if (!Number.isSafeInteger(chainId) || chainId <= 0) {
@@ -205,9 +182,7 @@ export function secretKeyTypedData(chainId: number) {
   }
   return {
     domain: { name: "Zeth", version: "1", chainId },
-    types: {
-      ZethKey: [{ name: "warning", type: "string" }],
-    },
+    types: { ZethKey: [{ name: "warning", type: "string" }] },
     primaryType: "ZethKey",
     message: {
       warning:
@@ -218,50 +193,27 @@ export function secretKeyTypedData(chainId: number) {
 }
 
 /**
- * Returns the secret key derived from the wallet's signature of
- * `secretKeyTypedData` (65 bytes r || s || v, as bytes or 0x-prefixed hex):
- * HKDF-SHA256(r || s) reduced modulo FIELD_SIZE.
- *
- * - The signature is as secret as the key: it must never leave the client.
- * - The wallet must sign deterministically (RFC 6979, as MetaMask and hardware
- *   wallets do): check that two signatures are equal before relying on it.
- * - v (0/1 or 27/28 depending on the wallet) is ignored, and s is replaced by
- *   min(s, n - s), so that both forms of the same ECDSA signature give the same
- *   key.
- * - 64 bytes are reduced modulo FIELD_SIZE, which makes the bias negligible.
- *
- * Throws an Error if the signature is not a valid ECDSA signature encoding.
+ * Derives the secret key from the wallet's signature of secretKeyTypedData
+ * (0x-prefixed r || s || v), as specified in docs/concepts/keys.md. The
+ * signature is as secret as the key.
  */
-export function deriveSecretKeyFromSignature(
-  signature: Uint8Array | string,
-): bigint {
-  let bytes: Uint8Array;
-  if (typeof signature === "string") {
-    if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) {
-      throw new Error("signature must be 65 bytes of 0x-prefixed hexadecimal");
-    }
-    bytes = hexToBytes(signature.slice(2));
-  } else {
-    if (signature.length !== 65) {
-      throw new Error("signature must be 65 bytes long");
-    }
-    bytes = signature;
+export function deriveSecretKeyFromSignature(signature: string): bigint {
+  if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) {
+    throw new Error("signature must be 65 bytes of 0x-prefixed hexadecimal");
   }
+  const bytes = hexToBytes(signature.slice(2));
   const r = bytesToBigInt(bytes.slice(0, 32));
   let s = bytesToBigInt(bytes.slice(32, 64));
   if (r === 0n || r >= SECP256K1_N || s === 0n || s >= SECP256K1_N) {
     throw new Error("invalid ECDSA signature");
   }
-  if (s > SECP256K1_N / 2n) {
-    s = SECP256K1_N - s;
-  }
+  // Both forms of the same ECDSA signature give the same key
+  if (s > SECP256K1_N / 2n) s = SECP256K1_N - s;
   const ikm = concatBytes(bigIntToBytes(r), bigIntToBytes(s));
   const sk =
     bytesToBigInt(hkdf(sha256, ikm, undefined, SIGNATURE_KEY_INFO, 64)) %
     FIELD_SIZE;
-  // Happens with probability about 2^-254
-  if (sk === 0n) {
-    throw new Error("the signature gives an invalid secret key");
-  }
+  // Probability about 2^-254
+  if (sk === 0n) throw new Error("the signature gives an invalid secret key");
   return sk;
 }

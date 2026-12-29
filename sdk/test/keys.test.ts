@@ -36,25 +36,25 @@ function encodeSecretKeyUnchecked(sk: bigint): string {
   return SECRET_KEY_PREFIX + bytesToHex(concatBytes(payload, checksum));
 }
 
-// Ethereum-style signature (r || s || v, v = 27 or 28) of `hash` by `privateKey`.
-// noble signs deterministically (RFC 6979), as wallets do
-function sign(hash: Uint8Array, privateKey: Uint8Array): Uint8Array {
-  const recovered = secp256k1.sign(hash, privateKey, {
+// Signature r || s || v as wallets return it: 0x-prefixed hexadecimal
+function toSignature(r: bigint, s: bigint, v = 27): string {
+  return (
+    "0x" +
+    bytesToHex(concatBytes(bigIntToBytes(r), bigIntToBytes(s))) +
+    v.toString(16).padStart(2, "0")
+  );
+}
+
+// Signature of `hash` by `privateKey`. noble signs deterministically (RFC 6979),
+// as wallets do
+function sign(hash: Uint8Array, privateKey: Uint8Array): string {
+  const sig = secp256k1.sign(hash, privateKey, {
     prehash: false,
     format: "recovered",
   });
-  return concatBytes(recovered.slice(1), new Uint8Array([27 + recovered[0]]));
-}
-
-// Signature with s replaced by n - s: the other valid form of the same
-// ECDSA signature
-function withHighS(signature: Uint8Array): Uint8Array {
-  const s = BigInt("0x" + bytesToHex(signature.slice(32, 64)));
-  return concatBytes(
-    signature.slice(0, 32),
-    bigIntToBytes(SECP256K1_N - s),
-    signature.slice(64),
-  );
+  const r = BigInt("0x" + bytesToHex(sig.slice(1, 33)));
+  const s = BigInt("0x" + bytesToHex(sig.slice(33)));
+  return toSignature(r, s, 27 + sig[0]);
 }
 
 // Encodes `pk || encPk` with a valid checksum, without checking pk: used to
@@ -280,10 +280,12 @@ describe("keys", function () {
   describe("deriveSecretKeyFromSignature", function () {
     const hash = sha256(new TextEncoder().encode("zeth"));
     const signature = sign(hash, new Uint8Array(32).fill(1));
+    const r = BigInt(signature.slice(0, 66));
+    const s = BigInt("0x" + signature.slice(66, 130));
 
     it("Should match the value computed with Python's HKDF", function () {
-      expect(bytesToHex(signature)).to.equal(
-        "f8bc76515acdf8497a1edcaf90d2fc8c79cd61e5ffa9abff85acdf401e04f624" +
+      expect(signature).to.equal(
+        "0xf8bc76515acdf8497a1edcaf90d2fc8c79cd61e5ffa9abff85acdf401e04f624" +
           "3b12d9f245b3e0361fbf69b63291690a0daa65b616e127f3ad3786059b0a5732" +
           "1c",
       );
@@ -292,79 +294,56 @@ describe("keys", function () {
       );
     });
 
-    it("Should return a non-zero field element", function () {
-      const sk = deriveSecretKeyFromSignature(signature);
-      expect(sk).to.not.equal(0n);
-      expect(isFieldElement(sk)).to.equal(true);
-    });
-
-    it("Should give the same key for the same wallet and message", function () {
-      const privateKey = secp256k1.utils.randomSecretKey();
-      expect(deriveSecretKeyFromSignature(sign(hash, privateKey))).to.equal(
-        deriveSecretKeyFromSignature(sign(hash, privateKey)),
-      );
-    });
-
-    it("Should give different keys for different wallets or messages", function () {
+    it("Should give one key per wallet and message", function () {
       const other = sha256(new TextEncoder().encode("other"));
+      const wallet = new Uint8Array(32).fill(1);
       const keys = [
-        sign(hash, new Uint8Array(32).fill(1)),
+        sign(hash, wallet),
+        sign(hash, wallet),
         sign(hash, new Uint8Array(32).fill(2)),
-        sign(other, new Uint8Array(32).fill(1)),
-      ].map((s) => deriveSecretKeyFromSignature(s));
+        sign(other, wallet),
+      ].map(deriveSecretKeyFromSignature);
+      expect(keys[0]).to.equal(keys[1]);
       expect(new Set(keys).size).to.equal(3);
+      expect(isFieldElement(keys[0]) && keys[0] !== 0n).to.equal(true);
     });
 
-    it("Should accept bytes and 0x-prefixed hexadecimal, in any case", function () {
+    it("Should ignore v, the form of s and the case", function () {
       const sk = deriveSecretKeyFromSignature(signature);
-      const hex = "0x" + bytesToHex(signature);
-      expect(deriveSecretKeyFromSignature(hex)).to.equal(sk);
-      expect(
-        deriveSecretKeyFromSignature(hex.toUpperCase().replace("0X", "0x")),
-      ).to.equal(sk);
-    });
-
-    it("Should ignore v and the form of s", function () {
-      const sk = deriveSecretKeyFromSignature(signature);
-      for (const v of [0, 1, 27, 28]) {
-        const other = Uint8Array.from(signature);
-        other[64] = v;
-        expect(deriveSecretKeyFromSignature(other), `v = ${v}`).to.equal(sk);
+      for (const other of [
+        toSignature(r, s, 0),
+        toSignature(r, s, 1),
+        toSignature(r, s, 28),
+        toSignature(r, SECP256K1_N - s),
+        "0x" + signature.slice(2).toUpperCase(),
+      ]) {
+        expect(deriveSecretKeyFromSignature(other), other).to.equal(sk);
       }
-      expect(deriveSecretKeyFromSignature(withHighS(signature))).to.equal(sk);
     });
 
     it("Should reject a signature of the wrong length or encoding", function () {
-      const hex = bytesToHex(signature);
       for (const bad of [
-        signature.slice(0, 64),
-        concatBytes(signature, new Uint8Array(1)),
-        hex,
-        "0x" + hex.slice(2),
-        "0x" + hex + "00",
-        "0x" + hex.slice(0, -1) + "g",
+        signature.slice(2),
+        signature.slice(0, -2),
+        signature + "00",
+        signature.slice(0, -1) + "g",
       ]) {
-        expect(() => deriveSecretKeyFromSignature(bad)).to.throw(
+        expect(() => deriveSecretKeyFromSignature(bad), bad).to.throw(
           "signature must be",
         );
       }
     });
 
     it("Should reject r or s out of [1, n - 1]", function () {
-      for (const [r, s] of [
+      for (const [badR, badS] of [
         [0n, 1n],
         [1n, 0n],
         [SECP256K1_N, 1n],
         [1n, SECP256K1_N],
       ]) {
-        const bad = concatBytes(
-          bigIntToBytes(r),
-          bigIntToBytes(s),
-          hexToBytes("1b"),
-        );
-        expect(() => deriveSecretKeyFromSignature(bad), `${r}, ${s}`).to.throw(
-          "invalid ECDSA signature",
-        );
+        expect(() =>
+          deriveSecretKeyFromSignature(toSignature(badR, badS)),
+        ).to.throw("invalid ECDSA signature");
       }
     });
   });
