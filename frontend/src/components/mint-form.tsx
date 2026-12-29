@@ -1,30 +1,17 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { erc20Abi, isAddress, parseUnits } from "viem";
-import {
-  useConnection,
-  useReadContract,
-  useSwitchChain,
-  useWaitForTransactionReceipt,
-  useWriteContract,
-} from "wagmi";
+import { isAddress } from "viem";
+import { useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 
+import { RequireChain } from "@/components/require-chain";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { chainId } from "@/config";
 import { mintableTokenAbi } from "@/config/contracts";
-import { usePoolToken } from "@/hooks/use-pool-token";
-
-// Returns `amount` in the token's smallest unit, or undefined unless it is a
-// positive decimal number with at most `decimals` decimals
-function parseAmount(amount: string, decimals: number): bigint | undefined {
-  if (!/^\d+(\.\d+)?$/.test(amount)) return undefined;
-  if ((amount.split(".")[1] ?? "").length > decimals) return undefined;
-  const value = parseUnits(amount, decimals);
-  return value > 0n ? value : undefined;
-}
+import { usePoolToken, usePoolTokenDecimals } from "@/hooks/use-pool-token";
+import { parseAmount } from "@/lib/amount";
 
 // Mints test tokens (MockERC20) to any address, from the connected wallet
 export function MintForm() {
@@ -34,15 +21,7 @@ export function MintForm() {
   const [sent, setSent] = useState<{ to: string; amount: string }>();
 
   const token = usePoolToken();
-  const decimals = useReadContract({
-    chainId,
-    address: token.data,
-    abi: erc20Abi,
-    functionName: "decimals",
-    query: { enabled: token.data !== undefined },
-  });
-  const connection = useConnection();
-  const switchChain = useSwitchChain();
+  const decimals = usePoolTokenDecimals();
   const mint = useWriteContract();
   const receipt = useWaitForTransactionReceipt({ chainId, hash: mint.data });
 
@@ -51,15 +30,9 @@ export function MintForm() {
       ? undefined
       : parseAmount(amount, decimals.data);
   const validTo = isAddress(to);
-  const onChain = connection.chainId === chainId;
   // Reading the token or its decimals can fail, e.g. when the pool address is
   // from an older deployment
-  const error =
-    token.error ??
-    decimals.error ??
-    mint.error ??
-    receipt.error ??
-    switchChain.error;
+  const error = token.error ?? decimals.error ?? mint.error ?? receipt.error;
   const pending =
     mint.isPending || (mint.data !== undefined && receipt.isPending);
 
@@ -102,26 +75,14 @@ export function MintForm() {
         />
       </div>
 
-      {!connection.isConnected ? (
-        <p className="text-sm text-muted-foreground">
-          Connect a wallet to mint.
-        </p>
-      ) : !onChain ? (
-        <Button
-          type="button"
-          onClick={() => switchChain.mutate({ chainId })}
-          disabled={switchChain.isPending}
-        >
-          Switch network
-        </Button>
-      ) : (
+      <RequireChain>
         <Button
           type="submit"
           disabled={!validTo || value === undefined || pending}
         >
           {pending ? "Minting…" : "Mint"}
         </Button>
-      )}
+      </RequireChain>
 
       {receipt.isSuccess && sent && (
         <p className="text-sm text-muted-foreground">

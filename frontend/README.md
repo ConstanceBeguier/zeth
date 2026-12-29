@@ -29,6 +29,7 @@ sends transactions with an outdated nonce.
 
 ## Scripts
 
-- `npm run dev`, `npm run build`: build the SDK first, then the app.
+- `npm run dev`, `npm run build`: build the SDK and copy the circuit artifacts
+  to `public/circuits` first, then the app.
 - `npm run lint`, `npm run typecheck`, `npm run format:check`: the checks run in
   CI.

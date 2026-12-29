@@ -1,3 +1,4 @@
+import { erc20Abi } from "viem";
 import { useReadContract } from "wagmi";
 
 import { chainId } from "@/config";
@@ -11,5 +12,16 @@ export function usePoolToken() {
     address: poolAddress,
     abi: poolAbi,
     functionName: "TOKEN",
+  });
+}
+
+export function usePoolTokenDecimals() {
+  const token = usePoolToken();
+  return useReadContract({
+    chainId,
+    address: token.data,
+    abi: erc20Abi,
+    functionName: "decimals",
+    query: { enabled: token.data !== undefined },
   });
 }

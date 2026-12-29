@@ -3,11 +3,10 @@
 import { useMutation } from "@tanstack/react-query";
 import { decodeSecretKey, encodeSecretKey, generateSecretKey } from "@zeth/sdk";
 import { useState, type FormEvent } from "react";
-import { useConnection, useSwitchChain } from "wagmi";
 
+import { RequireChain } from "@/components/require-chain";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { chainId } from "@/config";
 import { useZethAccount } from "@/context/zeth-account";
 
 function CopyButton({ text, label }: { text: string; label: string }) {
@@ -61,8 +60,6 @@ export function ZethAccount() {
 
 function UnlockWithWallet() {
   const { unlockWithWallet } = useZethAccount();
-  const connection = useConnection();
-  const switchChain = useSwitchChain();
   const unlock = useMutation({ mutationFn: unlockWithWallet });
 
   return (
@@ -72,21 +69,12 @@ function UnlockWithWallet() {
         Nothing to save. Your wallet asks you to sign twice; only sign in the
         Zeth app.
       </p>
-      {!connection.isConnected ? (
-        <p className="text-sm text-muted-foreground">Connect a wallet first.</p>
-      ) : connection.chainId !== chainId ? (
-        <Button
-          onClick={() => switchChain.mutate({ chainId })}
-          disabled={switchChain.isPending}
-        >
-          Switch network
-        </Button>
-      ) : (
+      <RequireChain>
         <Button onClick={() => unlock.mutate()} disabled={unlock.isPending}>
           {unlock.isPending ? "Waiting for signatures…" : "Sign with my wallet"}
         </Button>
-      )}
-      <ErrorText message={(unlock.error ?? switchChain.error)?.message} />
+      </RequireChain>
+      <ErrorText message={unlock.error?.message} />
     </div>
   );
 }
