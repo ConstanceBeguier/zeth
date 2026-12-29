@@ -2,6 +2,7 @@
 
 import { useMutation } from "@tanstack/react-query";
 import {
+  MAX_AMOUNT,
   createNote,
   deriveAddress,
   encryptNote,
@@ -46,27 +47,19 @@ export function ShieldForm() {
   const [step, setStep] = useState("");
   const [shielded, setShielded] = useState("");
 
-  const value =
+  const parsed =
     decimals.data === undefined
       ? undefined
       : parseAmount(amount, decimals.data);
+  // A note holds at most MAX_AMOUNT
+  const value = parsed && parsed <= MAX_AMOUNT ? parsed : undefined;
 
   const shield = useMutation({
     mutationFn: async ({ sk, value, token, wallet }: ShieldInput) => {
       const confirm = (hash: Hash) =>
         waitForTransactionReceipt(config, { chainId, hash });
 
-      setStep("Approving the tokens…");
-      await confirm(
-        await writeContract(config, {
-          chainId,
-          address: token,
-          abi: erc20Abi,
-          functionName: "approve",
-          args: [poolAddress, value],
-        }),
-      );
-
+      // Proves first: a failed proof costs no transaction
       setStep("Proving…");
       const address = deriveAddress(sk);
       const note = createNote(address.pk, value);
@@ -78,10 +71,23 @@ export function ShieldForm() {
         artifacts,
       );
 
+      setStep("Approving the tokens…");
+      await confirm(
+        await writeContract(config, {
+          chainId,
+          account: wallet,
+          address: token,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [poolAddress, value],
+        }),
+      );
+
       setStep("Shielding…");
       await confirm(
         await writeContract(config, {
           chainId,
+          account: wallet,
           address: poolAddress,
           abi: poolAbi,
           functionName: "shield",
