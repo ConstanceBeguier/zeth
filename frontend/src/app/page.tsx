@@ -14,8 +14,8 @@ export default function Home() {
       <TokenBalance />
       <ZethAccount />
       <Notes />
-      <ShieldForm />
       <MintForm />
+      <ShieldForm />
     </main>
   );
 }
