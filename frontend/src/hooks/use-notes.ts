@@ -1,21 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-  computeNullifier,
-  decryptNote,
-  deriveRecipientKeys,
-  type Note,
-} from "@zeth/sdk";
+import { computeNullifier, decryptNote, deriveRecipientKeys } from "@zeth/sdk";
 import { hexToBytes } from "viem";
 import { useBlockNumber, usePublicClient } from "wagmi";
 
 import { chainId } from "@/config";
 import { poolAbi, poolAddress } from "@/config/contracts";
-
-export type UnspentNote = Note & {
-  commitment: bigint;
-  leafIndex: bigint;
-  nullifier: bigint;
-};
 
 // Unspent notes of `sk`: the NoteCreated events it can decrypt, whose nullifier
 // is not revealed. Refreshed at each new block
@@ -26,9 +15,14 @@ export function useNotes(sk: bigint | undefined) {
   return useQuery({
     queryKey: ["notes", sk?.toString(), blockNumber?.toString()],
     enabled: client !== undefined && sk !== undefined,
-    queryFn: async (): Promise<UnspentNote[]> => {
+    queryFn: async () => {
       if (!client || sk === undefined) return [];
-      const events = { address: poolAddress, abi: poolAbi, fromBlock: 0n };
+      const events = {
+        address: poolAddress,
+        abi: poolAbi,
+        fromBlock: 0n,
+        strict: true,
+      } as const;
       const [created, revealed] = await Promise.all([
         client.getContractEvents({ ...events, eventName: "NoteCreated" }),
         client.getContractEvents({ ...events, eventName: "NullifierRevealed" }),
@@ -38,8 +32,6 @@ export function useNotes(sk: bigint | undefined) {
 
       return created.flatMap(({ args }) => {
         const { commitment, leafIndex, encryptedNote } = args;
-        if (commitment === undefined || leafIndex === undefined) return [];
-        if (encryptedNote === undefined) return [];
         const note = decryptNote(hexToBytes(encryptedNote), commitment, keys);
         if (!note) return [];
         const nullifier = computeNullifier(commitment, sk);

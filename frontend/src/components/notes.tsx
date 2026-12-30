@@ -8,26 +8,18 @@ import { Input } from "@/components/ui/input";
 import { useZethAccount } from "@/context/zeth-account";
 import { useNotes } from "@/hooks/use-notes";
 import { usePoolTokenDecimals } from "@/hooks/use-pool-token";
-
-function tryDecodeSecretKey(text: string): bigint | undefined {
-  try {
-    return decodeSecretKey(text);
-  } catch {
-    return undefined;
-  }
-}
+import { orUndefined } from "@/lib/utils";
 
 // Unspent notes of a secret key, by default the Zeth account's, with what is
 // needed to spend them
 export function Notes() {
   const { account } = useZethAccount();
   const [text, setText] = useState("");
-  const sk = text ? tryDecodeSecretKey(text) : account?.sk;
+  const sk = text ? orUndefined(() => decodeSecretKey(text)) : account?.sk;
   const notes = useNotes(sk);
   const decimals = usePoolTokenDecimals();
   const format = (amount: bigint) =>
     decimals.data === undefined ? "…" : formatUnits(amount, decimals.data);
-  const total = notes.data?.reduce((sum, note) => sum + note.amount, 0n);
 
   return (
     <section className="flex w-full max-w-sm flex-col gap-3">
@@ -49,11 +41,14 @@ export function Notes() {
         </p>
       ) : notes.error ? (
         <p className="text-sm text-destructive">{notes.error.message}</p>
-      ) : !notes.data || total === undefined ? (
+      ) : !notes.data ? (
         <p className="text-sm text-muted-foreground">Scanning notes…</p>
       ) : (
         <>
-          <p>Private balance: {format(total)}</p>
+          <p>
+            Private balance:{" "}
+            {format(notes.data.reduce((sum, note) => sum + note.amount, 0n))}
+          </p>
           {notes.data.map((note) => (
             <dl
               key={note.commitment.toString()}
