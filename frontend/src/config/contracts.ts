@@ -8,6 +8,8 @@ export const poolAddress = getAddress(pool);
 export const poolAbi = parseAbi([
   "function TOKEN() view returns (address)",
   "function shield(uint256 commitment, uint256 amount, bytes encryptedNote, (uint256[2] a, uint256[2][2] b, uint256[2] c) proof)",
+  "event NoteCreated(uint256 indexed commitment, uint256 leafIndex, bytes encryptedNote)",
+  "event NullifierRevealed(uint256 indexed nullifier)",
 ]);
 
 // MockERC20 only: anyone can mint
