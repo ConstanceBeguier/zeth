@@ -1,47 +1,28 @@
 "use client";
 
-import { useEffect } from "react";
 import { erc20Abi, formatUnits } from "viem";
-import { useBlockNumber, useConnection, useReadContract } from "wagmi";
+import { useConnection, useReadContract } from "wagmi";
 
 import { chainId } from "@/config";
-import { usePoolToken } from "@/hooks/use-pool-token";
+import {
+  usePoolToken,
+  usePoolTokenBalance,
+  usePoolTokenDecimals,
+} from "@/hooks/use-pool-token";
 
-// Balance of the connected wallet in the pool's token, refreshed at each new
-// block of the deployment's chain
+// Balance of the connected wallet in the pool's token
 export function TokenBalance() {
   const { address } = useConnection();
   const token = usePoolToken();
-  const enabled = token.data !== undefined && address !== undefined;
-
-  const balance = useReadContract({
-    chainId,
-    address: token.data,
-    abi: erc20Abi,
-    functionName: "balanceOf",
-    args: address === undefined ? undefined : [address],
-    query: { enabled },
-  });
-  const decimals = useReadContract({
-    chainId,
-    address: token.data,
-    abi: erc20Abi,
-    functionName: "decimals",
-    query: { enabled },
-  });
+  const balance = usePoolTokenBalance(address);
+  const decimals = usePoolTokenDecimals();
   const symbol = useReadContract({
     chainId,
     address: token.data,
     abi: erc20Abi,
     functionName: "symbol",
-    query: { enabled },
+    query: { enabled: token.data !== undefined },
   });
-
-  const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
-  const { refetch } = balance;
-  useEffect(() => {
-    if (enabled) void refetch();
-  }, [blockNumber, enabled, refetch]);
 
   if (address === undefined) return null;
   if (token.error || balance.error || decimals.error || symbol.error) {

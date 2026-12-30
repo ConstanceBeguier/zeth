@@ -3,9 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "predev": "npm run build --workspace=@zeth/sdk",
+    "copy-artifacts": "mkdir -p public/circuits && cp ../circuits/artifacts/* public/circuits/",
+    "predev": "npm run build --workspace=@zeth/sdk && npm run copy-artifacts",
     "dev": "next dev",
-    "prebuild": "npm run build --workspace=@zeth/sdk",
+    "prebuild": "npm run build --workspace=@zeth/sdk && npm run copy-artifacts",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

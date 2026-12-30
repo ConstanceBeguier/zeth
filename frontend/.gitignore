@@ -20,6 +20,9 @@
 # production
 /build
 
+# circuit artifacts, copied from circuits/artifacts
+/public/circuits
+
 # misc
 .DS_Store
 *.pem

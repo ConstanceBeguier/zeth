@@ -10,6 +10,12 @@ contract MockERC20 is ERC20 {
     /// @notice Creates the token
     constructor() ERC20("Mock Token", "MOCK") {}
 
+    /// @notice 6 decimals, like USDC: a note holds at most 2^64 - 1 units,
+    ///         about 18 trillion tokens
+    function decimals() public pure override returns (uint8) {
+        return 6;
+    }
+
     /// @notice Mints `amount` tokens to `to`
     /// @param to Receiver of the tokens
     /// @param amount Amount of tokens to mint

@@ -5,7 +5,10 @@ const pool = process.env.NEXT_PUBLIC_POOL_ADDRESS;
 if (!pool) throw new Error("NEXT_PUBLIC_POOL_ADDRESS is not set");
 export const poolAddress = getAddress(pool);
 
-export const poolAbi = parseAbi(["function TOKEN() view returns (address)"]);
+export const poolAbi = parseAbi([
+  "function TOKEN() view returns (address)",
+  "function shield(uint256 commitment, uint256 amount, bytes encryptedNote, (uint256[2] a, uint256[2][2] b, uint256[2] c) proof)",
+]);
 
 // MockERC20 only: anyone can mint
 export const mintableTokenAbi = parseAbi([
