@@ -15,6 +15,8 @@ export function useNotes(sk: bigint | undefined) {
   return useQuery({
     queryKey: ["notes", sk?.toString(), blockNumber?.toString()],
     enabled: client !== undefined && sk !== undefined,
+    // The key is in the query key: do not cache it once unused
+    gcTime: 0,
     queryFn: async () => {
       if (!client || sk === undefined) return [];
       const events = {
