@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { keepPreviousData } from "@tanstack/react-query";
 import { erc20Abi, type Address } from "viem";
 import { useBlockNumber, useReadContract } from "wagmi";
 
@@ -27,22 +27,21 @@ export function usePoolTokenDecimals() {
   });
 }
 
-// Balance of `owner` in the pool's token, refreshed at each new block
+// Balance of `owner` in the pool's token, read at each new block
 export function usePoolTokenBalance(owner: Address | undefined) {
   const token = usePoolToken();
-  const enabled = token.data !== undefined && owner !== undefined;
-  const balance = useReadContract({
+  const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
+  return useReadContract({
     chainId,
     address: token.data,
     abi: erc20Abi,
     functionName: "balanceOf",
     args: owner === undefined ? undefined : [owner],
-    query: { enabled },
+    blockNumber,
+    query: {
+      enabled: token.data !== undefined && owner !== undefined,
+      // Shows the previous balance while reading the new block
+      placeholderData: keepPreviousData,
+    },
   });
-  const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
-  const { refetch } = balance;
-  useEffect(() => {
-    if (enabled) void refetch({ cancelRefetch: false });
-  }, [blockNumber, enabled, refetch]);
-  return balance;
 }

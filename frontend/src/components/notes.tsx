@@ -7,22 +7,22 @@ import { usePoolTokenDecimals } from "@/hooks/use-pool-token";
 
 // Unspent notes of `sk`, with what is needed to spend them
 export function Notes({ sk }: { sk: bigint }) {
-  const notes = useNotes(sk);
+  const { notes, error } = useNotes(sk);
   const decimals = usePoolTokenDecimals();
 
-  if (notes.error) {
-    return <p className="text-sm text-destructive">{notes.error.message}</p>;
+  if (error) {
+    return <p className="text-sm text-destructive">{error.message}</p>;
   }
-  if (!notes.data || decimals.data === undefined) {
+  if (!notes || decimals.data === undefined) {
     return <p className="text-sm text-muted-foreground">Scanning notes…</p>;
   }
   const format = (amount: bigint) => formatUnits(amount, decimals.data);
-  const total = notes.data.reduce((sum, note) => sum + note.amount, 0n);
+  const total = notes.reduce((sum, note) => sum + note.amount, 0n);
 
   return (
     <>
       <p>Private balance: {format(total)}</p>
-      {notes.data.map((note) => (
+      {notes.map((note) => (
         <dl
           key={note.commitment.toString()}
           className="grid grid-cols-[auto_1fr] gap-x-3 rounded-md bg-muted p-2 text-xs"

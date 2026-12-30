@@ -17,13 +17,14 @@ export function useNotes(sk: bigint) {
     // The key is in the query key: do not cache it once unused
     gcTime: 0,
     queryFn: async () => {
-      if (!client) return [];
+      if (!client) return { notes: [], block: 0n };
       // Both reads stop at the same block, so that they agree
+      const block = await client.getBlockNumber({ cacheTime: 0 });
       const events = {
         address: poolAddress,
         abi: poolAbi,
         fromBlock: poolDeployBlock,
-        toBlock: await client.getBlockNumber(),
+        toBlock: block,
         strict: true,
       } as const;
       const [created, revealed] = await Promise.all([
@@ -33,7 +34,7 @@ export function useNotes(sk: bigint) {
       const spent = new Set(revealed.map((event) => event.args.nullifier));
       const keys = deriveRecipientKeys(sk);
 
-      return created.flatMap(({ args }) => {
+      const notes = created.flatMap(({ args }) => {
         const { commitment, leafIndex, encryptedNote } = args;
         const note = decryptNote(hexToBytes(encryptedNote), commitment, keys);
         if (!note) return [];
@@ -41,14 +42,18 @@ export function useNotes(sk: bigint) {
         if (spent.has(nullifier)) return [];
         return [{ ...note, commitment, leafIndex, nullifier }];
       });
+      return { notes, block };
     },
   });
 
+  // Scans again once the last scan is done and a block is newer, so that a
+  // scan is never cancelled and no block is missed
   const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
-  const { refetch } = notes;
+  const { data, error, isFetching, refetch } = notes;
   useEffect(() => {
-    // Lets a scan that takes longer than a block finish
-    if (client) void refetch({ cancelRefetch: false });
-  }, [blockNumber, client, refetch]);
-  return notes;
+    const behind =
+      blockNumber !== undefined && (data?.block ?? -1n) < blockNumber;
+    if (behind && !isFetching) void refetch();
+  }, [blockNumber, data, isFetching, refetch]);
+  return { notes: data?.notes, error };
 }
