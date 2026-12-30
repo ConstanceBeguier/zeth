@@ -7,7 +7,7 @@ import { usePoolTokenDecimals } from "@/hooks/use-pool-token";
 
 // Unspent notes of `sk`, with what is needed to spend them
 export function Notes({ sk }: { sk: bigint }) {
-  const { notes, error } = useNotes(sk);
+  const { data: notes, error } = useNotes(sk);
   const decimals = usePoolTokenDecimals();
 
   if (error) {
