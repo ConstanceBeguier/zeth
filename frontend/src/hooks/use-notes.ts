@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { computeNullifier, decryptNote, deriveRecipientKeys } from "@zeth/sdk";
+import { useEffect } from "react";
 import { hexToBytes } from "viem";
 import { useBlockNumber, usePublicClient } from "wagmi";
 
@@ -8,17 +9,15 @@ import { poolAbi, poolAddress } from "@/config/contracts";
 
 // Unspent notes of `sk`: the NoteCreated events it can decrypt, whose nullifier
 // is not revealed. Refreshed at each new block
-export function useNotes(sk: bigint | undefined) {
+export function useNotes(sk: bigint) {
   const client = usePublicClient({ chainId });
-  const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
-
-  return useQuery({
-    queryKey: ["notes", sk?.toString(), blockNumber?.toString()],
-    enabled: client !== undefined && sk !== undefined,
+  const notes = useQuery({
+    queryKey: ["notes", sk.toString()],
+    enabled: client !== undefined,
     // The key is in the query key: do not cache it once unused
     gcTime: 0,
     queryFn: async () => {
-      if (!client || sk === undefined) return [];
+      if (!client) return [];
       const events = {
         address: poolAddress,
         abi: poolAbi,
@@ -42,4 +41,11 @@ export function useNotes(sk: bigint | undefined) {
       });
     },
   });
+
+  const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
+  const { refetch } = notes;
+  useEffect(() => {
+    if (client) void refetch();
+  }, [blockNumber, client, refetch]);
+  return notes;
 }

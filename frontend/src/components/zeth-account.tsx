@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { decodeSecretKey, encodeSecretKey, generateSecretKey } from "@zeth/sdk";
 import { useState, type FormEvent } from "react";
 
+import { Notes } from "@/components/notes";
 import { RequireChain } from "@/components/require-chain";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,6 +48,7 @@ export function ZethAccount() {
               Lock
             </Button>
           </div>
+          <Notes sk={account.sk} />
         </>
       ) : (
         <>
