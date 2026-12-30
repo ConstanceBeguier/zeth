@@ -45,7 +45,7 @@ export function ZethAccount() {
           <div className="flex gap-2">
             <CopyButton text={account.address} label="Copy address" />
             <Button variant="ghost" onClick={lock}>
-              Lock
+              Log out
             </Button>
           </div>
           <Notes sk={account.sk} />
