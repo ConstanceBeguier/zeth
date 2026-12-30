@@ -17,24 +17,24 @@ export type UnspentNote = Note & {
   nullifier: bigint;
 };
 
-// Unspent notes of `account`: the NoteCreated events it can decrypt, whose
-// nullifier is not revealed. Refreshed at each new block
-export function useNotes(account: { sk: bigint; address: string } | null) {
+// Unspent notes of `sk`: the NoteCreated events it can decrypt, whose nullifier
+// is not revealed. Refreshed at each new block
+export function useNotes(sk: bigint | undefined) {
   const client = usePublicClient({ chainId });
   const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
 
   return useQuery({
-    queryKey: ["notes", account?.address, blockNumber?.toString()],
-    enabled: client !== undefined && account !== null,
+    queryKey: ["notes", sk?.toString(), blockNumber?.toString()],
+    enabled: client !== undefined && sk !== undefined,
     queryFn: async (): Promise<UnspentNote[]> => {
-      if (!client || !account) return [];
+      if (!client || sk === undefined) return [];
       const events = { address: poolAddress, abi: poolAbi, fromBlock: 0n };
       const [created, revealed] = await Promise.all([
         client.getContractEvents({ ...events, eventName: "NoteCreated" }),
         client.getContractEvents({ ...events, eventName: "NullifierRevealed" }),
       ]);
       const spent = new Set(revealed.map((event) => event.args.nullifier));
-      const keys = deriveRecipientKeys(account.sk);
+      const keys = deriveRecipientKeys(sk);
 
       return created.flatMap(({ args }) => {
         const { commitment, leafIndex, encryptedNote } = args;
@@ -42,7 +42,7 @@ export function useNotes(account: { sk: bigint; address: string } | null) {
         if (encryptedNote === undefined) return [];
         const note = decryptNote(hexToBytes(encryptedNote), commitment, keys);
         if (!note) return [];
-        const nullifier = computeNullifier(commitment, account.sk);
+        const nullifier = computeNullifier(commitment, sk);
         if (spent.has(nullifier)) return [];
         return [{ ...note, commitment, leafIndex, nullifier }];
       });
