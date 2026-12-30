@@ -5,7 +5,7 @@ import { hexToBytes } from "viem";
 import { useBlockNumber, usePublicClient } from "wagmi";
 
 import { chainId } from "@/config";
-import { poolAbi, poolAddress } from "@/config/contracts";
+import { poolAbi, poolAddress, poolDeployBlock } from "@/config/contracts";
 
 // Unspent notes of `sk`: the NoteCreated events it can decrypt, whose nullifier
 // is not revealed. Refreshed at each new block
@@ -21,7 +21,7 @@ export function useNotes(sk: bigint) {
       const events = {
         address: poolAddress,
         abi: poolAbi,
-        fromBlock: 0n,
+        fromBlock: poolDeployBlock,
         strict: true,
       } as const;
       const [created, revealed] = await Promise.all([
@@ -45,7 +45,8 @@ export function useNotes(sk: bigint) {
   const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
   const { refetch } = notes;
   useEffect(() => {
-    if (client) void refetch();
+    // Lets a scan that takes longer than a block finish
+    if (client) void refetch({ cancelRefetch: false });
   }, [blockNumber, client, refetch]);
   return notes;
 }

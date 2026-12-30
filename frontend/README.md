@@ -19,7 +19,9 @@ pool's token and the connected wallet's balance, and mints test tokens.
    - `NEXT_PUBLIC_PROJECT_ID`: a project ID from dashboard.reown.com;
    - `NEXT_PUBLIC_CHAIN_ID`: `31337` for the local node, `11155111` for Sepolia;
    - `NEXT_PUBLIC_POOL_ADDRESS`: the `ShieldedPool` address printed by the
-     deployment.
+     deployment;
+   - `NEXT_PUBLIC_POOL_DEPLOY_BLOCK` (optional, needed on Sepolia): the block of
+     the deployment, where the note scan starts.
 4. Start the app with `npm run dev`, and open http://localhost:3000.
 
 In the wallet, add the local network (RPC `http://127.0.0.1:8545`, chain ID

@@ -42,7 +42,7 @@ export function usePoolTokenBalance(owner: Address | undefined) {
   const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
   const { refetch } = balance;
   useEffect(() => {
-    if (enabled) void refetch();
+    if (enabled) void refetch({ cancelRefetch: false });
   }, [blockNumber, enabled, refetch]);
   return balance;
 }
