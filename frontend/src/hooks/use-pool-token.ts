@@ -1,5 +1,6 @@
-import { erc20Abi } from "viem";
-import { useReadContract } from "wagmi";
+import { useEffect } from "react";
+import { erc20Abi, type Address } from "viem";
+import { useBlockNumber, useReadContract } from "wagmi";
 
 import { chainId } from "@/config";
 import { poolAbi, poolAddress } from "@/config/contracts";
@@ -24,4 +25,23 @@ export function usePoolTokenDecimals() {
     functionName: "decimals",
     query: { enabled: token.data !== undefined },
   });
+}
+
+// Balance of `owner` in the pool's token, refreshed at each new block
+export function usePoolTokenBalance(owner: Address | undefined) {
+  const token = usePoolToken();
+  const balance = useReadContract({
+    chainId,
+    address: token.data,
+    abi: erc20Abi,
+    functionName: "balanceOf",
+    args: owner === undefined ? undefined : [owner],
+    query: { enabled: token.data !== undefined && owner !== undefined },
+  });
+  const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
+  const { refetch } = balance;
+  useEffect(() => {
+    if (owner !== undefined) void refetch();
+  }, [blockNumber, owner, refetch]);
+  return balance;
 }

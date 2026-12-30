@@ -21,7 +21,11 @@ import { Input } from "@/components/ui/input";
 import { chainId } from "@/config";
 import { poolAbi, poolAddress } from "@/config/contracts";
 import { useZethAccount } from "@/context/zeth-account";
-import { usePoolToken, usePoolTokenDecimals } from "@/hooks/use-pool-token";
+import {
+  usePoolToken,
+  usePoolTokenBalance,
+  usePoolTokenDecimals,
+} from "@/hooks/use-pool-token";
 import { parseAmount } from "@/lib/amount";
 
 // Copied from circuits/artifacts by `npm run dev` and `npm run build`
@@ -53,6 +57,7 @@ export function ShieldForm() {
   const config = useConfig();
   const token = usePoolToken();
   const decimals = usePoolTokenDecimals();
+  const balance = usePoolTokenBalance(wallet);
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState("");
   const [step, setStep] = useState("");
@@ -62,6 +67,8 @@ export function ShieldForm() {
     decimals.data === undefined
       ? undefined
       : parseAmount(amount, decimals.data, MAX_AMOUNT);
+  const insufficient =
+    value !== undefined && balance.data !== undefined && value > balance.data;
   const maxAmount =
     decimals.data !== undefined &&
     (parseAmount(amount, decimals.data) ?? 0n) > MAX_AMOUNT
@@ -146,10 +153,19 @@ export function ShieldForm() {
           At most {maxAmount} tokens per note.
         </p>
       )}
+      {insufficient && (
+        <p className="text-sm text-destructive">Insufficient balance.</p>
+      )}
       <RequireChain>
         <Button
           type="submit"
-          disabled={!recipient || !value || !token.data || shield.isPending}
+          disabled={
+            !recipient ||
+            !value ||
+            insufficient ||
+            !token.data ||
+            shield.isPending
+          }
         >
           {shield.isPending ? step : "Shield"}
         </Button>
