@@ -18,10 +18,12 @@ export function useNotes(sk: bigint) {
     gcTime: 0,
     queryFn: async () => {
       if (!client) return [];
+      // Both reads stop at the same block, so that they agree
       const events = {
         address: poolAddress,
         abi: poolAbi,
         fromBlock: poolDeployBlock,
+        toBlock: await client.getBlockNumber(),
         strict: true,
       } as const;
       const [created, revealed] = await Promise.all([
