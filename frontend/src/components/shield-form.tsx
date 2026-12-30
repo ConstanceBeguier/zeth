@@ -162,6 +162,7 @@ export function ShieldForm() {
           disabled={
             !recipient ||
             !value ||
+            balance.data === undefined ||
             insufficient ||
             !token.data ||
             shield.isPending

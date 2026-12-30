@@ -30,18 +30,19 @@ export function usePoolTokenDecimals() {
 // Balance of `owner` in the pool's token, refreshed at each new block
 export function usePoolTokenBalance(owner: Address | undefined) {
   const token = usePoolToken();
+  const enabled = token.data !== undefined && owner !== undefined;
   const balance = useReadContract({
     chainId,
     address: token.data,
     abi: erc20Abi,
     functionName: "balanceOf",
     args: owner === undefined ? undefined : [owner],
-    query: { enabled: token.data !== undefined && owner !== undefined },
+    query: { enabled },
   });
   const { data: blockNumber } = useBlockNumber({ chainId, watch: true });
   const { refetch } = balance;
   useEffect(() => {
-    if (owner !== undefined) void refetch();
-  }, [blockNumber, owner, refetch]);
+    if (enabled) void refetch();
+  }, [blockNumber, enabled, refetch]);
   return balance;
 }
