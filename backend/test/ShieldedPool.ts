@@ -127,6 +127,7 @@ describe("ShieldedPool", function () {
   describe("deployment", function () {
     it("Should store the token and verifier addresses", async function () {
       expect(await pool.TOKEN()).to.equal(await token.getAddress());
+      expect(await token.decimals()).to.equal(6n);
       expect(await pool.SHIELD_VERIFIER()).to.not.equal(ethers.ZeroAddress);
       expect(await pool.UNSHIELD_VERIFIER()).to.not.equal(ethers.ZeroAddress);
       expect(

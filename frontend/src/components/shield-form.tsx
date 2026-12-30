@@ -11,7 +11,7 @@ import {
   type Address as ZethAddress,
 } from "@zeth/sdk";
 import { useState, type FormEvent } from "react";
-import { erc20Abi, toHex, type Address, type Hash } from "viem";
+import { erc20Abi, formatUnits, toHex, type Address, type Hash } from "viem";
 import { useConfig, useConnection } from "wagmi";
 import { waitForTransactionReceipt, writeContract } from "wagmi/actions";
 
@@ -62,6 +62,11 @@ export function ShieldForm() {
     decimals.data === undefined
       ? undefined
       : parseAmount(amount, decimals.data, MAX_AMOUNT);
+  const maxAmount =
+    decimals.data !== undefined &&
+    (parseAmount(amount, decimals.data) ?? 0n) > MAX_AMOUNT
+      ? formatUnits(MAX_AMOUNT, decimals.data)
+      : undefined;
   const recipient = tryDecodeAddress(to || (account?.address ?? ""));
 
   const shield = useMutation({
@@ -136,6 +141,11 @@ export function ShieldForm() {
         onChange={(event) => setAmount(event.target.value.trim())}
         aria-invalid={amount !== "" && value === undefined}
       />
+      {maxAmount && (
+        <p className="text-sm text-destructive">
+          At most {maxAmount} tokens per note.
+        </p>
+      )}
       <RequireChain>
         <Button
           type="submit"
