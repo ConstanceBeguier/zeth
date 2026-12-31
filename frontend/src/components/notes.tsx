@@ -5,9 +5,13 @@ import { formatUnits } from "viem";
 import { useNotes } from "@/hooks/use-notes";
 import { usePoolTokenDecimals } from "@/hooks/use-pool-token";
 
-// Unspent notes of `sk`, with what is needed to spend them
-export function Notes({ sk }: { sk: bigint }) {
-  const { data: notes, error } = useNotes(sk);
+// Unspent notes of a Zeth account, with what is needed to spend them
+export function Notes({
+  account,
+}: {
+  account: { sk: bigint; address: string };
+}) {
+  const { data: notes, error } = useNotes(account);
   const decimals = usePoolTokenDecimals();
 
   if (error) {

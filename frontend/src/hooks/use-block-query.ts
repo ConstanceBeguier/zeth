@@ -14,7 +14,7 @@ export function useBlockQuery<T>(
   const query = useQuery({
     queryKey: [...key, block?.toString()],
     enabled: enabled && block !== undefined,
-    // Keys may hold secrets: do not cache them once unused
+    // Only the data of the current block is needed
     gcTime: 0,
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey.slice(0, -1).join() === key.join()

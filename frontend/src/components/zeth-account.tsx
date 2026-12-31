@@ -48,7 +48,7 @@ export function ZethAccount() {
               Log out
             </Button>
           </div>
-          <Notes sk={account.sk} />
+          <Notes account={account} />
         </>
       ) : (
         <>

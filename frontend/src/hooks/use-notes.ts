@@ -6,12 +6,13 @@ import { chainId } from "@/config";
 import { poolAbi, poolAddress, poolDeployBlock } from "@/config/contracts";
 import { useBlockQuery } from "@/hooks/use-block-query";
 
-// Unspent notes of `sk`: the NoteCreated events it can decrypt, whose nullifier
-// is not revealed
-export function useNotes(sk: bigint) {
+// Unspent notes of a Zeth account: the NoteCreated events its key decrypts,
+// whose nullifier is not revealed
+export function useNotes({ sk, address }: { sk: bigint; address: string }) {
   const client = usePublicClient({ chainId });
   return useBlockQuery(
-    ["notes", sk.toString()],
+    // The address, not the secret key, identifies the query
+    ["notes", address],
     client !== undefined,
     async (block) => {
       if (!client) return [];
