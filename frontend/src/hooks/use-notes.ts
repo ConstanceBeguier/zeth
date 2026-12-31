@@ -1,26 +1,30 @@
+import { useQuery } from "@tanstack/react-query";
 import { computeNullifier, decryptNote, deriveRecipientKeys } from "@zeth/sdk";
 import { hexToBytes } from "viem";
 import { usePublicClient } from "wagmi";
 
 import { chainId } from "@/config";
 import { poolAbi, poolAddress, poolDeployBlock } from "@/config/contracts";
-import { useBlockQuery } from "@/hooks/use-block-query";
 
 // Unspent notes of a Zeth account: the NoteCreated events its key decrypts,
-// whose nullifier is not revealed
+// whose nullifier is not revealed. Read again every 4 s
 export function useNotes({ sk, address }: { sk: bigint; address: string }) {
   const client = usePublicClient({ chainId });
-  return useBlockQuery(
+  return useQuery({
     // The address, not the secret key, identifies the query
-    ["notes", address],
-    client !== undefined,
-    async (block) => {
+    queryKey: ["notes", address],
+    enabled: client !== undefined,
+    refetchInterval: 4000,
+    // Not kept once the account is logged out
+    gcTime: 0,
+    queryFn: async () => {
       if (!client) return [];
+      // Both reads stop at the same block, so that they agree
       const events = {
         address: poolAddress,
         abi: poolAbi,
         fromBlock: poolDeployBlock,
-        toBlock: block,
+        toBlock: await client.getBlockNumber({ cacheTime: 0 }),
         strict: true,
       } as const;
       const [created, revealed] = await Promise.all([
@@ -39,5 +43,5 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
         return [{ ...note, commitment, leafIndex, nullifier }];
       });
     },
-  );
+  });
 }

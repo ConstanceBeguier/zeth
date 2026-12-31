@@ -14,8 +14,10 @@ export function Notes({
   const { data: notes, error } = useNotes(account);
   const decimals = usePoolTokenDecimals();
 
-  if (error) {
-    return <p className="text-sm text-destructive">{error.message}</p>;
+  // A failed refresh keeps the last notes shown
+  const failure = notes ? decimals.error : (error ?? decimals.error);
+  if (failure) {
+    return <p className="text-sm text-destructive">{failure.message}</p>;
   }
   if (!notes || decimals.data === undefined) {
     return <p className="text-sm text-muted-foreground">Scanning notes…</p>;

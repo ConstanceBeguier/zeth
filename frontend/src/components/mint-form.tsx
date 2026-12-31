@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type FormEvent } from "react";
 import { isAddress } from "viem";
 import { useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 
@@ -24,6 +25,11 @@ export function MintForm() {
   const decimals = usePoolTokenDecimals();
   const mint = useWriteContract();
   const receipt = useWaitForTransactionReceipt({ chainId, hash: mint.data });
+  const queryClient = useQueryClient();
+  // Reads the new balance now, without waiting for the next refresh
+  useEffect(() => {
+    if (receipt.isSuccess) void queryClient.invalidateQueries();
+  }, [receipt.isSuccess, queryClient]);
 
   const value =
     decimals.data === undefined

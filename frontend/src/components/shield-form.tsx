@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   MAX_AMOUNT,
   createNote,
@@ -71,7 +71,10 @@ export function ShieldForm() {
     decodeAddress(to || (account?.address ?? "")),
   );
 
+  const queryClient = useQueryClient();
   const shield = useMutation({
+    // Reads the new balance and notes now, without waiting for the next refresh
+    onSuccess: () => queryClient.invalidateQueries(),
     mutationFn: async ({ recipient, value, token, wallet }: ShieldInput) => {
       const confirm = (hash: Hash) =>
         waitForTransactionReceipt(config, { chainId, hash });
