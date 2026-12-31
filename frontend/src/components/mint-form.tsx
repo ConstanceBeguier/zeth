@@ -51,6 +51,7 @@ export function MintForm() {
 
   return (
     <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-4">
+      <h2 className="text-xl font-semibold">Mint test tokens</h2>
       <div className="flex flex-col gap-2">
         <Label htmlFor="mint-to">Address</Label>
         <Input

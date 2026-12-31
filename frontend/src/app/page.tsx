@@ -12,8 +12,8 @@ export default function Home() {
       <appkit-button />
       <TokenBalance />
       <ZethAccount />
-      <ShieldForm />
       <MintForm />
+      <ShieldForm />
     </main>
   );
 }

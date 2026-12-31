@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { decodeSecretKey, encodeSecretKey, generateSecretKey } from "@zeth/sdk";
 import { useState, type FormEvent } from "react";
 
+import { Notes } from "@/components/notes";
 import { RequireChain } from "@/components/require-chain";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,9 +45,10 @@ export function ZethAccount() {
           <div className="flex gap-2">
             <CopyButton text={account.address} label="Copy address" />
             <Button variant="ghost" onClick={lock}>
-              Lock
+              Log out
             </Button>
           </div>
+          <Notes account={account} />
         </>
       ) : (
         <>

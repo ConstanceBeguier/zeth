@@ -27,6 +27,7 @@ import {
   usePoolTokenDecimals,
 } from "@/hooks/use-pool-token";
 import { parseAmount } from "@/lib/amount";
+import { orUndefined } from "@/lib/utils";
 
 // Copied from circuits/artifacts by `npm run dev` and `npm run build`
 const artifacts = {
@@ -40,14 +41,6 @@ type ShieldInput = {
   token: Address;
   wallet: Address;
 };
-
-function tryDecodeAddress(text: string): ZethAddress | undefined {
-  try {
-    return decodeAddress(text);
-  } catch {
-    return undefined;
-  }
-}
 
 // Deposits tokens from the wallet into a new note for `recipient`, by default
 // the Zeth account
@@ -74,7 +67,9 @@ export function ShieldForm() {
     (parseAmount(amount, decimals.data) ?? 0n) > MAX_AMOUNT
       ? formatUnits(MAX_AMOUNT, decimals.data)
       : undefined;
-  const recipient = tryDecodeAddress(to || (account?.address ?? ""));
+  const recipient = orUndefined(() =>
+    decodeAddress(to || (account?.address ?? "")),
+  );
 
   const shield = useMutation({
     mutationFn: async ({ recipient, value, token, wallet }: ShieldInput) => {
