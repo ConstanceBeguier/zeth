@@ -25,7 +25,9 @@ export function TokenBalance() {
   });
 
   if (address === undefined) return null;
-  if (token.error || balance.error || decimals.error || symbol.error) {
+  // A failed refresh keeps the last balance shown
+  const balanceError = balance.data === undefined && balance.error;
+  if (token.error || balanceError || decimals.error || symbol.error) {
     return <p className="text-destructive">Cannot read the balance</p>;
   }
   if (
