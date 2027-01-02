@@ -14,8 +14,9 @@ export function Notes({
   const { data: scan, error } = useNotes(account);
   const decimals = usePoolTokenDecimals();
 
-  // A failed refresh keeps the notes shown once the scan has caught up
-  const synced = scan !== undefined && scan.block >= scan.head;
+  // Once the scan has caught up, the notes stay shown, even while catching up
+  // again or after a failed refresh
+  const synced = scan !== undefined && scan.synced;
   const failure = synced ? decimals.error : (error ?? decimals.error);
   if (failure) {
     return <p className="text-sm text-destructive">{failure.message}</p>;

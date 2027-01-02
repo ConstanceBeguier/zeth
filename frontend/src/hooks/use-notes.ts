@@ -23,8 +23,9 @@ type Note = {
   nullifier: bigint;
 };
 
-// Unspent notes up to `block`, the last block scanned, out of `head`
-type Scan = { block: bigint; head: bigint; notes: Note[] };
+// Unspent notes up to `block`, the last block scanned, out of `head`.
+// `synced` stays true once the scan has caught up
+type Scan = { block: bigint; head: bigint; notes: Note[]; synced: boolean };
 
 // Unspent notes of a Zeth account: the NoteCreated events its key decrypts,
 // whose nullifier is not revealed. Every 4 s, only the new blocks are read
@@ -48,6 +49,7 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
             block: poolDeployBlock - 1n,
             head,
             notes: [],
+            synced: false,
           };
 
           while (scan.block < head) {
@@ -75,13 +77,13 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
               const nullifier = computeNullifier(commitment, sk);
               notes = [...notes, { ...note, commitment, leafIndex, nullifier }];
             }
-            scan = { block: toBlock, head, notes };
+            scan = { ...scan, block: toBlock, head, notes };
 
             // Stops once logged out; otherwise shows the progress
             signal.throwIfAborted();
             queryClient.setQueryData(queryKey, scan);
           }
-          return { ...scan, head };
+          return { ...scan, head, synced: true };
         }
       : skipToken,
   });
