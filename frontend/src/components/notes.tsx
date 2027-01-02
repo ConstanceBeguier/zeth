@@ -11,17 +11,22 @@ export function Notes({
 }: {
   account: { sk: bigint; address: string };
 }) {
-  const { data: notes, error } = useNotes(account);
+  const { data: scan, error } = useNotes(account);
   const decimals = usePoolTokenDecimals();
 
-  // A failed refresh keeps the last notes shown
-  const failure = notes ? decimals.error : (error ?? decimals.error);
+  // A failed refresh keeps the notes shown once the scan has caught up
+  const synced = scan !== undefined && scan.block >= scan.head;
+  const failure = synced ? decimals.error : (error ?? decimals.error);
   if (failure) {
     return <p className="text-sm text-destructive">{failure.message}</p>;
   }
-  if (!notes || decimals.data === undefined) {
-    return <p className="text-sm text-muted-foreground">Scanning notes…</p>;
+  if (!synced || decimals.data === undefined) {
+    const progress = scan ? ` (block ${scan.block} of ${scan.head})` : "";
+    return (
+      <p className="text-sm text-muted-foreground">Scanning notes…{progress}</p>
+    );
   }
+  const { notes } = scan;
   const format = (amount: bigint) => formatUnits(amount, decimals.data);
   const total = notes.reduce((sum, note) => sum + note.amount, 0n);
 
