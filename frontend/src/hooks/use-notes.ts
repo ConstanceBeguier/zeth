@@ -55,6 +55,13 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
           const keys = deriveRecipientKeys(sk);
           const latest = await client.getBlockNumber({ cacheTime: 0 });
           const head = latest - CONFIRMATIONS;
+          const start: Scan = {
+            block: poolDeployBlock - 1n,
+            head,
+            notes: [],
+            commitments: [],
+            synced: false,
+          };
           let cached = queryClient.getQueryData<Scan>(queryKey);
           if (cached && cached.block > head) {
             // An RPC node behind the others: waits for the next refresh
@@ -62,13 +69,7 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
             // The local node restarted: starts over
             cached = undefined;
           }
-          let scan: Scan = cached ?? {
-            block: poolDeployBlock - 1n,
-            head,
-            notes: [],
-            commitments: [],
-            synced: false,
-          };
+          let scan = cached ?? start;
 
           while (scan.block < head) {
             const fromBlock = scan.block + 1n;
@@ -90,11 +91,11 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
                 continue;
               }
               const { commitment, leafIndex, encryptedNote } = args;
-              // A missing log would give a wrong tree: reads the chunk again
+              // A missing log, a reorg or a restarted node would give a wrong
+              // tree: starts over at the next refresh
               if (leafIndex !== BigInt(commitments.length)) {
-                throw new Error(
-                  `NoteCreated events missing before ${leafIndex}`,
-                );
+                queryClient.setQueryData(queryKey, start);
+                throw new Error(`Unexpected leaf ${leafIndex}: scanning again`);
               }
               commitments.push(commitment);
               const bytes = hexToBytes(encryptedNote);
