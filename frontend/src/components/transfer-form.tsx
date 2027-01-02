@@ -72,6 +72,9 @@ export function TransferForm({
   const transfer = useMutation({
     // The spent notes disappear once their block is scanned
     onSuccess: () => {
+      setTo1("");
+      setTo2("");
+      setAmount("");
       onSent();
       void queryClient.invalidateQueries({ queryKey: ["notes"] });
     },
