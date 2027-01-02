@@ -74,7 +74,7 @@ export function ShieldForm() {
 
   const queryClient = useQueryClient();
   const shield = useMutation({
-    // Reads the new balance and notes now, without waiting for the next refresh
+    // Reads the new balances now; the note appears once its block is scanned
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: balancesKey });
       void queryClient.invalidateQueries({ queryKey: ["notes"] });

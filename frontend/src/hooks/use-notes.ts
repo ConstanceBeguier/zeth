@@ -45,12 +45,12 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
           const keys = deriveRecipientKeys(sk);
           const latest = await client.getBlockNumber({ cacheTime: 0 });
           const head = latest - CONFIRMATIONS;
-          let scan: Scan = queryClient.getQueryData(queryKey) ?? {
-            block: poolDeployBlock - 1n,
-            head,
-            notes: [],
-            synced: false,
-          };
+          // Starts over if the chain is behind the cache (a restarted node)
+          const cached = queryClient.getQueryData<Scan>(queryKey);
+          let scan: Scan =
+            cached && cached.block <= head
+              ? cached
+              : { block: poolDeployBlock - 1n, head, notes: [], synced: false };
 
           while (scan.block < head) {
             const fromBlock = scan.block + 1n;
