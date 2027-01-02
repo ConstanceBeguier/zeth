@@ -1,5 +1,10 @@
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { computeNullifier, decryptNote, deriveRecipientKeys } from "@zeth/sdk";
+import {
+  computeNullifier,
+  decryptNote,
+  deriveRecipientKeys,
+  type Note,
+} from "@zeth/sdk";
 import { hexToBytes } from "viem";
 import { hardhat } from "viem/chains";
 import { usePublicClient } from "wagmi";
@@ -15,17 +20,22 @@ const CHUNK = 1000n;
 // node mines a block only per transaction, so it needs none
 const CONFIRMATIONS = chainId === hardhat.id ? 0n : 5n;
 
-type Note = {
-  amount: bigint;
-  nonce: bigint;
+export type OwnedNote = Note & {
   commitment: bigint;
   leafIndex: bigint;
   nullifier: bigint;
 };
 
-// Unspent notes up to `block`, the last block scanned, out of `head`.
+// Unspent notes up to `block`, the last block scanned, out of `head`, and every
+// commitment of the tree, by leaf index, to prove a note is in it.
 // `synced` stays true once the scan has caught up
-type Scan = { block: bigint; head: bigint; notes: Note[]; synced: boolean };
+type Scan = {
+  block: bigint;
+  head: bigint;
+  notes: OwnedNote[];
+  commitments: bigint[];
+  synced: boolean;
+};
 
 // Unspent notes of a Zeth account: the NoteCreated events its key decrypts,
 // whose nullifier is not revealed. Every 4 s, only the new blocks are read
@@ -56,6 +66,7 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
             block: poolDeployBlock - 1n,
             head,
             notes: [],
+            commitments: [],
             synced: false,
           };
 
@@ -72,19 +83,21 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
             });
 
             let notes = scan.notes;
+            const commitments = [...scan.commitments];
             for (const { eventName, args } of events) {
               if (eventName === "NullifierRevealed") {
                 notes = notes.filter((n) => n.nullifier !== args.nullifier);
                 continue;
               }
               const { commitment, leafIndex, encryptedNote } = args;
+              commitments.push(commitment);
               const bytes = hexToBytes(encryptedNote);
               const note = decryptNote(bytes, commitment, keys);
               if (!note) continue;
               const nullifier = computeNullifier(commitment, sk);
               notes = [...notes, { ...note, commitment, leafIndex, nullifier }];
             }
-            scan = { ...scan, block: toBlock, head, notes };
+            scan = { ...scan, block: toBlock, head, notes, commitments };
 
             // Stops once logged out; otherwise shows the progress
             signal.throwIfAborted();

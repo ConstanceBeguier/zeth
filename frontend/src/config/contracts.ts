@@ -13,6 +13,7 @@ export const poolDeployBlock = BigInt(
 export const poolAbi = parseAbi([
   "function TOKEN() view returns (address)",
   "function shield(uint256 commitment, uint256 amount, bytes encryptedNote, (uint256[2] a, uint256[2][2] b, uint256[2] c) proof)",
+  "function privateTransfer(uint256 root, uint256[2] inputNullifiers, uint256[] outputCommitments, bytes[2] encryptedNotes, (uint256[2] a, uint256[2][2] b, uint256[2] c) proof)",
   "event NoteCreated(uint256 indexed commitment, uint256 leafIndex, bytes encryptedNote)",
   "event NullifierRevealed(uint256 indexed nullifier)",
 ]);
