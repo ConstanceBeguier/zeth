@@ -90,6 +90,12 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
                 continue;
               }
               const { commitment, leafIndex, encryptedNote } = args;
+              // A missing log would give a wrong tree: reads the chunk again
+              if (leafIndex !== BigInt(commitments.length)) {
+                throw new Error(
+                  `NoteCreated events missing before ${leafIndex}`,
+                );
+              }
               commitments.push(commitment);
               const bytes = hexToBytes(encryptedNote);
               const note = decryptNote(bytes, commitment, keys);
