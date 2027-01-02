@@ -26,6 +26,9 @@ export function usePoolTokenDecimals() {
   });
 }
 
+// Matches the balanceOf reads, to refresh them after a transaction
+export const balancesKey = ["readContract", { functionName: "balanceOf" }];
+
 // Balance of `owner` in the pool's token, read again every 4 s
 export function usePoolTokenBalance(owner: Address | undefined) {
   const token = usePoolToken();

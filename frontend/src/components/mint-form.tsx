@@ -11,7 +11,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { chainId } from "@/config";
 import { mintableTokenAbi } from "@/config/contracts";
-import { usePoolToken, usePoolTokenDecimals } from "@/hooks/use-pool-token";
+import {
+  balancesKey,
+  usePoolToken,
+  usePoolTokenDecimals,
+} from "@/hooks/use-pool-token";
 import { parseAmount } from "@/lib/amount";
 
 // Mints test tokens (MockERC20) to any address, from the connected wallet
@@ -28,7 +32,9 @@ export function MintForm() {
   const queryClient = useQueryClient();
   // Reads the new balance now, without waiting for the next refresh
   useEffect(() => {
-    if (receipt.isSuccess) void queryClient.invalidateQueries();
+    if (receipt.isSuccess) {
+      void queryClient.invalidateQueries({ queryKey: balancesKey });
+    }
   }, [receipt.isSuccess, queryClient]);
 
   const value =

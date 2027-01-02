@@ -22,6 +22,7 @@ import { chainId } from "@/config";
 import { poolAbi, poolAddress } from "@/config/contracts";
 import { useZethAccount } from "@/context/zeth-account";
 import {
+  balancesKey,
   usePoolToken,
   usePoolTokenBalance,
   usePoolTokenDecimals,
@@ -74,7 +75,10 @@ export function ShieldForm() {
   const queryClient = useQueryClient();
   const shield = useMutation({
     // Reads the new balance and notes now, without waiting for the next refresh
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: balancesKey });
+      void queryClient.invalidateQueries({ queryKey: ["notes"] });
+    },
     mutationFn: async ({ recipient, value, token, wallet }: ShieldInput) => {
       const confirm = (hash: Hash) =>
         waitForTransactionReceipt(config, { chainId, hash });
