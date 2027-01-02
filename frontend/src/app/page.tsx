@@ -3,6 +3,7 @@ import { ShieldForm } from "@/components/shield-form";
 import { TokenBalance } from "@/components/token-balance";
 import { TokenName } from "@/components/token-name";
 import { TransferForm } from "@/components/transfer-form";
+import { UnshieldForm } from "@/components/unshield-form";
 import { ZethAccount } from "@/components/zeth-account";
 
 export default function Home() {
@@ -16,6 +17,7 @@ export default function Home() {
       <MintForm />
       <ShieldForm />
       <TransferForm />
+      <UnshieldForm />
     </main>
   );
 }
