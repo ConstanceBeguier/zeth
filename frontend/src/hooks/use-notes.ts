@@ -45,14 +45,19 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
           const keys = deriveRecipientKeys(sk);
           const latest = await client.getBlockNumber({ cacheTime: 0 });
           const head = latest - CONFIRMATIONS;
-          // Starts over if the local node restarted; elsewhere, a lower head
-          // is an RPC node behind the others
-          const cached = queryClient.getQueryData<Scan>(queryKey);
-          const reset = chainId === hardhat.id && cached && cached.block > head;
-          let scan: Scan =
-            cached && !reset
-              ? cached
-              : { block: poolDeployBlock - 1n, head, notes: [], synced: false };
+          let cached = queryClient.getQueryData<Scan>(queryKey);
+          if (cached && cached.block > head) {
+            // An RPC node behind the others: waits for the next refresh
+            if (chainId !== hardhat.id) return cached;
+            // The local node restarted: starts over
+            cached = undefined;
+          }
+          let scan: Scan = cached ?? {
+            block: poolDeployBlock - 1n,
+            head,
+            notes: [],
+            synced: false,
+          };
 
           while (scan.block < head) {
             const fromBlock = scan.block + 1n;
