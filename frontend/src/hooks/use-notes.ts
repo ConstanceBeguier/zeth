@@ -1,6 +1,7 @@
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { computeNullifier, decryptNote, deriveRecipientKeys } from "@zeth/sdk";
 import { hexToBytes } from "viem";
+import { hardhat } from "viem/chains";
 import { usePublicClient } from "wagmi";
 
 import { chainId } from "@/config";
@@ -8,6 +9,11 @@ import { poolAbi, poolAddress, poolDeployBlock } from "@/config/contracts";
 
 // Blocks per log query: public RPCs limit the range of eth_getLogs
 const CHUNK = 1000n;
+
+// Recent blocks are left for later: a reorg, or an RPC node behind the others,
+// could change their logs, and a scanned block is never read again. The local
+// node mines a block only per transaction, so it needs none
+const CONFIRMATIONS = chainId === hardhat.id ? 0n : 5n;
 
 type Note = {
   amount: bigint;
@@ -36,7 +42,8 @@ export function useNotes({ sk, address }: { sk: bigint; address: string }) {
     queryFn: client
       ? async ({ signal }) => {
           const keys = deriveRecipientKeys(sk);
-          const head = await client.getBlockNumber({ cacheTime: 0 });
+          const latest = await client.getBlockNumber({ cacheTime: 0 });
+          const head = latest - CONFIRMATIONS;
           let scan: Scan = queryClient.getQueryData(queryKey) ?? {
             block: poolDeployBlock - 1n,
             head,
